@@ -1,0 +1,15 @@
+{
+  "units": [
+    {
+      "id": "armor_blank_01",
+      "name": "空白装甲单位",
+      "category": "armor",
+      "personnel": 40,
+      "affiliation": "未指定",
+      "command_parent_id": "",
+      "suppression": 0.0,
+      "battlefield_signature": 0.0,
+      "in_vehicle": false
+    }
+  ]
+}
