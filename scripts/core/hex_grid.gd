@@ -1,7 +1,7 @@
 class_name HexGrid
 extends RefCounted
 ## 尖顶六角格几何：odd-r 偏移坐标，尺寸单位为米。
-## 同时提供邻接、距离、屏幕坐标反算与最短路径（当前每格代价相同）。
+## 同时提供邻接、距离、屏幕坐标反算、高程加权最短路径以及六角直线 LOS 判定。
 
 const SQRT3 := 1.7320508075688772
 const INVALID_CELL := Vector2i(-1, -1)
@@ -97,8 +97,8 @@ func world_to_cell(world: Vector2) -> Vector2i:
 
 
 ## 两格之间的最短路径（包含起点与终点）。
-## 传入 TerrainMap 时按进入格子的地形通过代价加权；is_vehicle=true 时跳过载具禁入格。
-## 不传地形时保持旧的每格代价相同行为。
+## 传入 TerrainMap 时按“目标格地形代价 × 高差系数”加权；is_vehicle=true 时跳过载具禁入格。
+## 地形模式使用零启发式（精确的最少代价路径）；不传地形时保持旧的每格代价相同行为。
 func shortest_path(
 	start: Vector2i,
 	goal: Vector2i,
@@ -110,14 +110,14 @@ func shortest_path(
 	if start == goal:
 		return [start]
 
-	var min_step_cost := 1.0
+	var heuristic_scale := 1.0
 	if terrain_map != null:
-		min_step_cost = maxf(terrain_map.minimum_move_multiplier(), 0.0)
+		heuristic_scale = 0.0
 
 	var open: Array[Vector2i] = [start]
 	var came_from: Dictionary = {}
 	var g_score: Dictionary = {start: 0.0}
-	var f_score: Dictionary = {start: float(distance(start, goal)) * min_step_cost}
+	var f_score: Dictionary = {start: float(distance(start, goal)) * heuristic_scale}
 
 	while not open.is_empty():
 		var best_index := 0
@@ -153,15 +153,113 @@ func shortest_path(
 				continue
 			var step_cost := 1.0
 			if terrain_map != null:
-				step_cost = terrain_map.move_multiplier(next_cell)
+				step_cost = terrain_map.step_cost(best_cell, next_cell)
 			var tentative_g := current_g + step_cost
 			if not g_score.has(next_cell) or tentative_g < float(g_score[next_cell]) - 0.000001:
 				came_from[next_cell] = best_cell
 				g_score[next_cell] = tentative_g
-				f_score[next_cell] = tentative_g + float(distance(next_cell, goal)) * min_step_cost
+				f_score[next_cell] = tentative_g + float(distance(next_cell, goal)) * heuristic_scale
 				if not open.has(next_cell):
 					open.append(next_cell)
 	return []
+
+
+## 六角格直线经过的格（包含起点与终点），用于视线判定。
+## 采用轴坐标→立方坐标插值并四舍五入到最近六角格。
+func hex_line(start: Vector2i, goal: Vector2i) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if not in_bounds(start) or not in_bounds(goal):
+		return result
+	if start == goal:
+		result.append(start)
+		return result
+	var start_axial := to_axial(start)
+	var goal_axial := to_axial(goal)
+	var start_cube := Vector3(
+		float(start_axial.x), float(-start_axial.x - start_axial.y), float(start_axial.y)
+	)
+	var goal_cube := Vector3(
+		float(goal_axial.x), float(-goal_axial.x - goal_axial.y), float(goal_axial.y)
+	)
+	var steps := distance(start, goal)
+	if steps <= 0:
+		result.append(start)
+		return result
+	# 轻微偏移避免直线恰好落在六角格边界时结果抖动。
+	var nudge := Vector3(0.000001, 0.000002, -0.000003)
+	start_cube += nudge
+	goal_cube += nudge
+	for i in range(steps + 1):
+		var t := float(i) / float(steps)
+		var rounded := _cube_round(start_cube.lerp(goal_cube, t))
+		var cell := _axial_to_cell(Vector2i(rounded.x, rounded.z))
+		if result.is_empty() or result[result.size() - 1] != cell:
+			result.append(cell)
+	if result.is_empty() or result[0] != start:
+		result.push_front(start)
+	if result[result.size() - 1] != goal:
+		result.append(goal)
+	return result
+
+
+## 普通光学视线判定（本版本全图范围，不受距离限制）。
+## 规则：观察者与目标格之间的任一中间格，若其视线等效高程严格大于
+## max(观察者所在格视线等效高程, 目标格视线等效高程)，则判定被遮挡。
+## 密林的等效高程为 1，高地为 2，建筑为 1，开阔地面/道路为 0。
+func line_of_sight(observer_cell: Vector2i, target_cell: Vector2i, terrain_map: TerrainMap) -> Dictionary:
+	if terrain_map == null or not in_bounds(observer_cell) or not in_bounds(target_cell):
+		return {
+			"visible": false, "reason": "invalid", "blocker": INVALID_CELL,
+			"observer_cell": observer_cell, "target_cell": target_cell,
+			"observer_elevation": 0, "target_elevation": 0, "blocker_elevation": 0,
+			"threshold": 0, "observer_sight": 0, "line": [],
+		}
+	var line := hex_line(observer_cell, target_cell)
+	var observer_elevation := terrain_map.los_elevation(observer_cell)
+	var target_elevation := terrain_map.los_elevation(target_cell)
+	var threshold := maxi(observer_elevation, target_elevation)
+	for i in range(1, line.size() - 1):
+		var cell := line[i]
+		var elevation := terrain_map.los_elevation(cell)
+		if elevation > threshold:
+			return {
+				"visible": false, "reason": "elevation", "blocker": cell,
+				"observer_cell": observer_cell, "target_cell": target_cell,
+				"observer_elevation": observer_elevation, "target_elevation": target_elevation,
+				"blocker_elevation": elevation, "threshold": threshold,
+				"observer_sight": observer_elevation, "line": line,
+			}
+	return {
+		"visible": true, "reason": "clear", "blocker": INVALID_CELL,
+		"observer_cell": observer_cell, "target_cell": target_cell,
+		"observer_elevation": observer_elevation, "target_elevation": target_elevation,
+		"blocker_elevation": 0, "threshold": threshold,
+		"observer_sight": observer_elevation, "line": line,
+	}
+
+
+func has_line_of_sight(observer_cell: Vector2i, target_cell: Vector2i, terrain_map: TerrainMap) -> bool:
+	return bool(line_of_sight(observer_cell, target_cell, terrain_map).get("visible", false))
+
+
+func _cube_round(cube: Vector3) -> Vector3i:
+	var rx := roundf(cube.x)
+	var ry := roundf(cube.y)
+	var rz := roundf(cube.z)
+	var dx := absf(rx - cube.x)
+	var dy := absf(ry - cube.y)
+	var dz := absf(rz - cube.z)
+	if dx > dy and dx > dz:
+		rx = -ry - rz
+	elif dy > dz:
+		ry = -rx - rz
+	else:
+		rz = -rx - ry
+	return Vector3i(int(rx), int(ry), int(rz))
+
+
+func _axial_to_cell(axial: Vector2i) -> Vector2i:
+	return Vector2i(axial.x + floori(float(axial.y) / 2.0), axial.y)
 
 
 func cell_to_key(cell: Vector2i) -> String:

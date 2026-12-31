@@ -106,10 +106,11 @@ const PATH_LABEL_OFFSET := Vector2(0.0, 24.0)
 const PATH_LABEL_HEIGHT := 14.0
 
 ## 点击六角格后的地形信息卡。
-const TERRAIN_CARD_WIDTH := 286.0
+const TERRAIN_CARD_WIDTH := 336.0
 const TERRAIN_CARD_MARGIN := 16.0
-const TERRAIN_CARD_HEIGHT := 114.0
-const TERRAIN_CARD_HEIGHT_WITH_FEATURE := 138.0
+const TERRAIN_CARD_HEIGHT_NO_OBSERVER := 140.0
+const TERRAIN_CARD_HEIGHT_VISIBLE := 156.0
+const TERRAIN_CARD_HEIGHT_BLOCKED := 172.0
 
 var _grid: HexGrid
 var _units: Array[UnitState] = []
@@ -373,11 +374,7 @@ func _handle_left_click(position: Vector2) -> void:
 	var clicked_cell := _cell_at(position)
 	var hit := _unit_at(position)
 	if hit.is_empty():
-		_selected_unit_id = ""
 		_selected_cell = clicked_cell if clicked_cell != HexGrid.INVALID_CELL else HexGrid.INVALID_CELL
-		_selected_waypoint_unit_id = ""
-		_selected_waypoint_index = -1
-		_edit_mode = "route"
 		_hovered_path_cell = HexGrid.INVALID_CELL
 		_hovered_id = ""
 		_hovered_button_id = ""
@@ -1130,11 +1127,40 @@ func _unit_is_vehicle(unit: UnitState) -> bool:
 	return unit != null and unit.category == "armor"
 
 
+func _selected_los_info() -> Dictionary:
+	if _grid == null or _terrain_map == null or _selected_cell == HexGrid.INVALID_CELL:
+		return {"available": false}
+	var unit := _selected_unit()
+	if unit == null:
+		return {"available": false}
+	var observer_cell: Vector2i = _placements.get(unit.id, HexGrid.INVALID_CELL)
+	if not _grid.in_bounds(observer_cell):
+		return {"available": false}
+	var info := _grid.line_of_sight(observer_cell, _selected_cell, _terrain_map)
+	info["available"] = true
+	info["observer_unit"] = unit
+	info["observer_cell"] = observer_cell
+	return info
+
+
+func _terrain_display_name(cell: Vector2i) -> String:
+	if _terrain_map == null:
+		return "未知"
+	var terrain := _terrain_map.terrain_for(cell)
+	var result := str(terrain.get("name", "开阔地面"))
+	var feature := _terrain_map.feature_for(cell)
+	if not feature.is_empty():
+		result += " · " + feature
+	return result
+
+
 func _terrain_card_rect() -> Rect2:
 	if _terrain_map == null or _grid == null or _selected_cell == HexGrid.INVALID_CELL or not _grid.in_bounds(_selected_cell):
 		return Rect2()
-	var feature := _terrain_map.feature_for(_selected_cell)
-	var height := TERRAIN_CARD_HEIGHT_WITH_FEATURE if not feature.is_empty() else TERRAIN_CARD_HEIGHT
+	var height := TERRAIN_CARD_HEIGHT_NO_OBSERVER
+	var los := _selected_los_info()
+	if bool(los.get("available", false)):
+		height = TERRAIN_CARD_HEIGHT_VISIBLE if bool(los.get("visible", false)) else TERRAIN_CARD_HEIGHT_BLOCKED
 	return Rect2(TERRAIN_CARD_MARGIN, size.y - height - TERRAIN_CARD_MARGIN, TERRAIN_CARD_WIDTH, height)
 
 
@@ -1163,27 +1189,59 @@ func _draw_terrain_info_card() -> void:
 		return
 	draw_style_box(_panel_style, rect)
 	var terrain := _terrain_map.terrain_for(_selected_cell)
-	var feature := _terrain_map.feature_for(_selected_cell)
 	var left := rect.position.x + 14.0
 	var top := rect.position.y
+	var value_x := left + 72.0
 
 	_draw_text(_font_bold, Vector2(left, top + 24.0), HexGrid.format_key(_selected_cell), 14, PANEL_TEXT)
 	var close_rect := _terrain_card_close_rect()
-	_draw_text_right(_font_ui, close_rect.position.x - 6.0, top + 23.0, "地形 / 通过代价", 8, PANEL_DIM)
+	_draw_text_right(_font_ui, close_rect.position.x - 6.0, top + 23.0, "地形 / 视线", 8, PANEL_DIM)
 	_draw_text_centered(_font_ui, close_rect, "×", 13, PANEL_DIM)
 	draw_line(Vector2(left, top + 33.0), Vector2(rect.end.x - 14.0, top + 33.0), PANEL_DIVIDER, 1.0)
 
-	var value_x := left + 68.0
-	_draw_text(_font_ui, Vector2(left, top + 52.0), "地形", 9, PANEL_MUTED)
-	_draw_text(_font_bold, Vector2(value_x, top + 53.0), str(terrain.get("name", "开阔地面")), 12, PANEL_TEXT)
-	_draw_text(_font_ui, Vector2(left, top + 76.0), "通过代价", 9, PANEL_MUTED)
-	_draw_text(_font_bold, Vector2(value_x, top + 77.0), "耗时 ×%.1f" % float(terrain.get("move_multiplier", 1.0)), 12, PANEL_ACCENT_BRIGHT)
+	_draw_text(_font_ui, Vector2(left, top + 50.0), "地形", 9, PANEL_MUTED)
+	_draw_text(_font_bold, Vector2(value_x, top + 50.0), _terrain_display_name(_selected_cell), 11, PANEL_TEXT)
+
+	var physical := _terrain_map.physical_elevation(_selected_cell)
+	var los_elevation := _terrain_map.los_elevation(_selected_cell)
+	var elevation_text := "%d 级" % physical
+	if los_elevation != physical:
+		elevation_text += "（视线等效 %d 级）" % los_elevation
+	_draw_text(_font_ui, Vector2(left, top + 68.0), "高程", 9, PANEL_MUTED)
+	_draw_text(_font_bold, Vector2(value_x, top + 68.0), elevation_text, 10, PANEL_TEXT)
+
 	var vehicle_allowed := bool(terrain.get("vehicle_allowed", true))
-	_draw_text(_font_ui, Vector2(left, top + 100.0), "载具", 9, PANEL_MUTED)
-	_draw_text(_font_bold, Vector2(value_x, top + 101.0), "可进入" if vehicle_allowed else "禁止进入", 11, PANEL_GREEN if vehicle_allowed else PANEL_RED)
-	if not feature.is_empty():
-		_draw_text(_font_ui, Vector2(left, top + 124.0), "地物", 9, PANEL_MUTED)
-		_draw_text(_font_bold, Vector2(value_x, top + 125.0), feature, 11, PANEL_TEXT)
+	_draw_text(_font_ui, Vector2(left, top + 86.0), "通过代价", 9, PANEL_MUTED)
+	_draw_text(_font_bold, Vector2(value_x, top + 86.0), "基础 ×%.1f（高差另计）" % float(terrain.get("move_multiplier", 1.0)), 10, PANEL_ACCENT_BRIGHT)
+	_draw_text(_font_ui, Vector2(left, top + 104.0), "载具", 9, PANEL_MUTED)
+	_draw_text(_font_bold, Vector2(value_x, top + 104.0), "可进入" if vehicle_allowed else "禁止进入", 11, PANEL_GREEN if vehicle_allowed else PANEL_RED)
+	draw_line(Vector2(left, top + 112.0), Vector2(rect.end.x - 14.0, top + 112.0), PANEL_DIVIDER, 1.0)
+
+	var los := _selected_los_info()
+	if bool(los.get("available", false)):
+		var visible := bool(los.get("visible", false))
+		_draw_text(_font_ui, Vector2(left, top + 128.0), "视线", 9, PANEL_MUTED)
+		_draw_text(_font_bold, Vector2(value_x, top + 128.0), "可见" if visible else "不可见", 12, PANEL_GREEN if visible else PANEL_RED)
+		var observer: UnitState = los.get("observer_unit", null)
+		var observer_cell: Vector2i = los.get("observer_cell", HexGrid.INVALID_CELL)
+		var observer_name := ""
+		if observer != null:
+			observer_name = observer.name if not observer.name.is_empty() else observer.id
+		var observer_text := "%s（%s）· 视线能力 %d" % [
+			observer_name, HexGrid.format_key(observer_cell), int(los.get("observer_sight", 0)),
+		]
+		_draw_text(_font_ui, Vector2(left, top + 144.0), "观察者", 9, PANEL_MUTED)
+		_draw_text(_font_ui, Vector2(value_x, top + 144.0), observer_text, 9, PANEL_TEXT)
+		if not visible:
+			var blocker: Vector2i = los.get("blocker", HexGrid.INVALID_CELL)
+			var blocker_text := "%s %s（视线高程 %d）" % [
+				HexGrid.format_key(blocker), _terrain_display_name(blocker), int(los.get("blocker_elevation", 0)),
+			]
+			_draw_text(_font_ui, Vector2(left, top + 160.0), "遮挡", 9, PANEL_MUTED)
+			_draw_text(_font_ui, Vector2(value_x, top + 160.0), blocker_text, 9, PANEL_RED)
+	else:
+		_draw_text(_font_ui, Vector2(left, top + 128.0), "视线", 9, PANEL_MUTED)
+		_draw_text(_font_ui, Vector2(value_x, top + 128.0), "选中单位后点击目标格查看", 9, PANEL_DIM)
 
 
 func _draw() -> void:
@@ -1376,8 +1434,11 @@ func _draw_path_cell_tooltip() -> void:
 		str(entry.get("stance_name", "")),
 		_stance_entry_rate_text(entry),
 	]
+	var delta_elevation := int(entry.get("elevation_delta", 0))
+	var slope_name := "上坡" if delta_elevation > 0 else ("下坡" if delta_elevation < 0 else "平地")
 	var rows: Array = [
-		["地形", "%s · 耗时 ×%.1f" % [str(entry.get("terrain_name", "开阔地面")), float(entry.get("terrain_multiplier", 1.0))]],
+		["地形", "%s · 基础×%.1f" % [str(entry.get("terrain_name", "开阔地面")), float(entry.get("terrain_multiplier", 1.0))]],
+		["高差", "%s %+d 级 · ×%.2f" % [slope_name, delta_elevation, float(entry.get("elevation_factor", 1.0))]],
 		["进入移动", "%s min · %s" % [_format_minutes(move_min), str(entry.get("incoming_stance_name", ""))]],
 		["到达累计", "%.2f min" % arrival_min],
 		["本格姿态切换", "+%.2f min" % switch_min],
@@ -1644,7 +1705,7 @@ func _draw_panel(unit: UnitState) -> void:
 	draw_line(Vector2(panel.position.x + PANEL_PADDING, panel.end.y - 34.0), Vector2(panel.end.x - PANEL_PADDING, panel.end.y - 34.0), PANEL_DIVIDER, 1.0)
 	_draw_text_centered(
 		_font_ui, Rect2(panel.position.x + PANEL_PADDING, panel.end.y - 34.0, panel.size.x - PANEL_PADDING * 2.0, 26.0),
-		"左键选择 / 查看地形 · 右键设置路线 / 姿态", 8, PANEL_DIM
+		"左键选择 / 查看地形·视线 · 右键设置路线 / 姿态", 8, PANEL_DIM
 	)
 
 
@@ -1861,7 +1922,7 @@ func _draw_turn_hud() -> void:
 		var hint_width := maxf(lock_rect.position.x - 24.0 - hint_x, 10.0)
 		_draw_text_centered(
 			_font_ui, Rect2(hint_x, y + 12.0, hint_width, 32.0),
-			"左键选择单位 / 查看地形  ·  右键规划路线 / 姿态  ·  完成后锁定计划", 10, PANEL_MUTED
+			"左键选择单位 / 查看地形与视线  ·  右键规划路线 / 姿态  ·  完成后锁定计划", 10, PANEL_MUTED
 		)
 		_draw_primary_button(lock_rect, "锁定计划", _hovered_button_id == "lock", _lock_dialog_open, 12)
 	elif _turn.is_executing():

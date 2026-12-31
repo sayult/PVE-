@@ -191,7 +191,7 @@ func prune_stance_commands(unit_id: String, route: Array) -> void:
 
 ## 计算步兵完整姿态时间轴；单位所在起始格不计入时间。
 ## entries 只包含路线进入的格（c1…cn）。每格：
-##   move_seconds   = 从上一格移动到本格，按进入前姿态计时，再乘目标格地形耗时倍率；
+##   move_seconds   = 从上一格移动到本格，按进入前姿态计时，再乘“目标格地形倍率 × 高程差系数”；
 ##   switch_seconds = 到达本格后切换姿态/整备的耗时（不受地形倍率影响）；
 ##   arrival_seconds = 到达本格累计；departure_seconds = 切换后的离开累计。
 ## move_executable 标记本格可在本回合内到达；switch_executable 标记本格切换也能完成。
@@ -223,9 +223,18 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 		var incoming_name := str(incoming_def.get("name", incoming_stance))
 		var incoming_rate := maxf(float(incoming_def.get("minutes_per_cell", 0.0)), 0.0)
 		var cell: Vector2i = route[i]
+		var previous_cell: Vector2i = route[i - 1]
 		var terrain := terrain_at(cell)
 		var terrain_multiplier := maxf(float(terrain.get("move_multiplier", 1.0)), 0.0)
-		var move_seconds := incoming_rate * 60.0 * terrain_multiplier
+		var elevation_from := 0
+		var elevation_to := 0
+		var elevation_factor := 1.0
+		if terrain_map != null:
+			elevation_from = terrain_map.physical_elevation(previous_cell)
+			elevation_to = terrain_map.physical_elevation(cell)
+			elevation_factor = terrain_map.elevation_step_factor(previous_cell, cell)
+		var step_multiplier := terrain_multiplier * elevation_factor
+		var move_seconds := incoming_rate * 60.0 * step_multiplier
 		var arrival_seconds := ready_time + move_seconds
 
 		var commanded := stance_command_at(unit_id, cell)
@@ -257,6 +266,11 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 			"terrain_id": str(terrain.get("id", "open")),
 			"terrain_name": str(terrain.get("name", "开阔地面")),
 			"terrain_multiplier": terrain_multiplier,
+			"elevation_from": elevation_from,
+			"elevation_to": elevation_to,
+			"elevation_delta": elevation_to - elevation_from,
+			"elevation_factor": elevation_factor,
+			"step_multiplier": step_multiplier,
 			"move_seconds": move_seconds,
 			"switch_seconds": switch_seconds,
 			"cell_seconds": move_seconds + switch_seconds,
