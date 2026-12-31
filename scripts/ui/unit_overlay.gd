@@ -18,13 +18,13 @@ const TOOLTIP_PADDING := 14.0
 const TOOLTIP_TOP_AREA := 45.0
 const ROW_HEIGHT := 21.0
 const VALUE_COLUMN_X := 150.0
-const TOOLTIP_BG := Color(0.64, 0.655, 0.59, 0.98)
+const TOOLTIP_BG := Color(0.64, 0.655, 0.64, 0.98)
 const TOOLTIP_BORDER := Color("#2F342B")
 const TOOLTIP_TEXT := Color("#1B1F19")
 const TOOLTIP_MUTED := Color("#373D34")
 const TOOLTIP_DIM := Color("#4E544A")
 
-const PANEL_WIDTH := 1160.0
+const PANEL_WIDTH := 360.0
 const PANEL_PADDING := 16.0
 const PANEL_HEADER_HEIGHT := 36.0
 const PANEL_GAP := 14.0
@@ -32,7 +32,7 @@ const PANEL_BOTTOM_MARGIN := 16.0
 const PANEL_LEFT_WIDTH := 286.0
 const PANEL_RIGHT_WIDTH := 300.0
 const PANEL_MIN_CONTENT_HEIGHT := 188.0
-const PANEL_BG := Color(0.596, 0.612, 0.553, 0.96)
+const PANEL_BG := Color(0.60, 0.615, 0.60, 0.97)
 const PANEL_BORDER := Color("#2F342B")
 const PANEL_DIVIDER := Color(0.0, 0.0, 0.0, 0.16)
 const PANEL_TEXT := Color("#1B1F19")
@@ -45,8 +45,8 @@ const PANEL_AMBER := Color("#6B4910")
 const PANEL_RED := Color("#7A2E27")
 const PERSONNEL_FILL := Color("#3F7F96")
 
-const WEAPON_ROW_HEIGHT := 34.0
-const WEAPON_ROW_GAP := 6.0
+const WEAPON_ROW_HEIGHT := 40.0
+const WEAPON_ROW_GAP := 5.0
 const ORDERS_TOP := 140.0
 const ORDERS_HEIGHT := 28.0
 const MOUNT_TOP := 88.0
@@ -54,6 +54,16 @@ const MOUNT_HEIGHT := 28.0
 const SUPPORT_LABEL_TOP := 128.0
 const SUPPORT_BUTTONS_TOP := 150.0
 const SUPPORT_BUTTONS_HEIGHT := 30.0
+const PANEL_CONTENT_TOP := 74.0
+const PANEL_SECTION_GAP := 12.0
+const PANEL_STRENGTH_HEIGHT := 80.0
+const PANEL_WEGO_HEIGHT := 46.0
+const PANEL_WEAPONS_HEADING := 20.0
+const PANEL_VEHICLE_HEIGHT := 110.0
+const PANEL_SUPPORT_HEIGHT := 46.0
+const VEHICLE_CARD_HEIGHT := 56.0
+const SECTION_BUTTON_TOP := 18.0
+const SECTION_BUTTON_HEIGHT := 28.0
 
 const MODAL_WIDTH := 760.0
 const MODAL_HEADER_HEIGHT := 72.0
@@ -76,7 +86,7 @@ const TOP_BAR_BACK_WIDTH := 92.0
 const TOP_BAR_FORWARD_WIDTH := 92.0
 
 ## 步兵计划侧栏；路线/姿态是互斥标签页，路线页不显示姿态选项。
-const SIDEBAR_WIDTH := 336.0
+const SIDEBAR_WIDTH := 360.0
 const SIDEBAR_MARGIN := 14.0
 const SIDEBAR_GAP := 10.0
 const SIDEBAR_TITLE_BASELINE := 24.0
@@ -90,7 +100,7 @@ const SIDEBAR_STANCE_CAPTION_OFFSET := 11.0
 const SIDEBAR_STANCE_CURRENT_OFFSET := 27.0
 const SIDEBAR_STANCE_PALETTE_OFFSET := 38.0
 
-## 执行阶段：360 秒模拟时间按 60 倍速播放（真实 6 秒）。
+## 执行阶段：600 秒模拟时间按 60 倍速播放（真实约 10 秒）。
 const EXECUTION_TIME_SCALE := 60.0
 const PATH_LABEL_OFFSET := Vector2(0.0, 24.0)
 const PATH_LABEL_HEIGHT := 14.0
@@ -123,6 +133,7 @@ var _font_ui: Font
 var _font_bold: Font
 var _tooltip_style: StyleBoxFlat
 var _panel_style: StyleBoxFlat
+var _subpanel_style: StyleBoxFlat
 var _hud_style: StyleBoxFlat
 var _modal_style: StyleBoxFlat
 var _tile_style: StyleBoxFlat
@@ -150,37 +161,38 @@ func _ready() -> void:
 	_font_ui = _make_font(400)
 	_font_bold = _make_font(700)
 
-	_tooltip_style = _make_style(TOOLTIP_BG, TOOLTIP_BORDER, 7, 1)
+	_tooltip_style = _make_style(TOOLTIP_BG, TOOLTIP_BORDER, 0, 1)
 	_tooltip_style.shadow_color = Color(0.0, 0.0, 0.0, 0.5)
 	_tooltip_style.shadow_size = 8
 	_tooltip_style.shadow_offset = Vector2(0.0, 3.0)
-	_panel_style = _make_style(PANEL_BG, PANEL_BORDER, 12, 1)
+	_panel_style = _make_style(PANEL_BG, PANEL_BORDER, 0, 1)
 	_panel_style.shadow_color = Color(0.0, 0.0, 0.0, 0.46)
 	_panel_style.shadow_size = 14
 	_panel_style.shadow_offset = Vector2(0.0, 5.0)
-	_hud_style = _make_style(Color(0.612, 0.628, 0.565, 0.97), PANEL_BORDER, 11, 1)
+	_subpanel_style = _make_style(Color(0.54, 0.555, 0.54, 0.97), Color(0.0, 0.0, 0.0, 0.18), 0, 1)
+	_hud_style = _make_style(Color(0.63, 0.64, 0.625, 0.97), PANEL_BORDER, 0, 1)
 	_hud_style.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
 	_hud_style.shadow_size = 12
 	_hud_style.shadow_offset = Vector2(0.0, 4.0)
-	_modal_style = _make_style(Color(0.62, 0.635, 0.575, 0.985), PANEL_BORDER, 14, 1)
+	_modal_style = _make_style(Color(0.64, 0.655, 0.64, 0.985), PANEL_BORDER, 0, 1)
 	_modal_style.shadow_color = Color(0.0, 0.0, 0.0, 0.60)
 	_modal_style.shadow_size = 22
 	_modal_style.shadow_offset = Vector2(0.0, 8.0)
-	_tile_style = _make_style(Color(0.0, 0.0, 0.0, 0.065), Color(0.0, 0.0, 0.0, 0.15), 6, 1)
-	_weapon_row_style = _make_style(Color(0.0, 0.0, 0.0, 0.045), Color(0.0, 0.0, 0.0, 0.12), 6, 1)
-	_button_normal_style = _make_style(Color(0.0, 0.0, 0.0, 0.07), Color(0.0, 0.0, 0.0, 0.18), 6, 1)
-	_button_hover_style = _make_style(Color(0.0, 0.0, 0.0, 0.14), Color(0.0, 0.0, 0.0, 0.30), 6, 1)
-	_button_active_style = _make_style(Color(0.80, 0.65, 0.30, 0.30), Color("#6E5218"), 6, 1)
-	_button_disabled_style = _make_style(Color(0.0, 0.0, 0.0, 0.03), Color(0.0, 0.0, 0.0, 0.08), 6, 1)
-	_button_primary_style = _make_style(Color("#343A30"), Color("#1D211B"), 6, 1)
-	_button_primary_hover_style = _make_style(Color("#444B3B"), Color("#1D211B"), 6, 1)
-	_chip_neutral_style = _make_style(Color(0.0, 0.0, 0.0, 0.06), Color(0.0, 0.0, 0.0, 0.14), 4, 1)
-	_chip_green_style = _make_style(Color(0.20, 0.45, 0.25, 0.18), Color(0.20, 0.40, 0.23, 0.45), 4, 1)
-	_chip_amber_style = _make_style(Color(0.65, 0.45, 0.15, 0.18), Color(0.55, 0.38, 0.12, 0.42), 4, 1)
-	_bar_bg_style = _make_style(Color(0.0, 0.0, 0.0, 0.18), Color(0.0, 0.0, 0.0, 0.14), 5, 1)
-	_bar_fill_style = _make_style(PERSONNEL_FILL, PERSONNEL_FILL, 5, 0)
-	_path_label_style = _make_style(Color(0.73, 0.71, 0.61, 0.96), Color(0.15, 0.17, 0.13, 0.55), 4, 1)
-	_path_label_over_style = _make_style(Color(0.55, 0.55, 0.50, 0.88), Color(0.15, 0.17, 0.13, 0.35), 4, 1)
+	_tile_style = _make_style(Color(0.0, 0.0, 0.0, 0.065), Color(0.0, 0.0, 0.0, 0.15), 0, 1)
+	_weapon_row_style = _make_style(Color(0.0, 0.0, 0.0, 0.045), Color(0.0, 0.0, 0.0, 0.12), 0, 1)
+	_button_normal_style = _make_style(Color(0.0, 0.0, 0.0, 0.07), Color(0.0, 0.0, 0.0, 0.18), 0, 1)
+	_button_hover_style = _make_style(Color(0.0, 0.0, 0.0, 0.14), Color(0.0, 0.0, 0.0, 0.30), 0, 1)
+	_button_active_style = _make_style(Color(0.80, 0.65, 0.30, 0.30), Color("#6E5218"), 0, 1)
+	_button_disabled_style = _make_style(Color(0.0, 0.0, 0.0, 0.03), Color(0.0, 0.0, 0.0, 0.08), 0, 1)
+	_button_primary_style = _make_style(Color("#343A30"), Color("#1D211B"), 0, 1)
+	_button_primary_hover_style = _make_style(Color("#444B3B"), Color("#1D211B"), 0, 1)
+	_chip_neutral_style = _make_style(Color(0.0, 0.0, 0.0, 0.06), Color(0.0, 0.0, 0.0, 0.14), 0, 1)
+	_chip_green_style = _make_style(Color(0.20, 0.45, 0.25, 0.18), Color(0.20, 0.40, 0.23, 0.45), 0, 1)
+	_chip_amber_style = _make_style(Color(0.65, 0.45, 0.15, 0.18), Color(0.55, 0.38, 0.12, 0.42), 0, 1)
+	_bar_bg_style = _make_style(Color(0.0, 0.0, 0.0, 0.18), Color(0.0, 0.0, 0.0, 0.14), 0, 1)
+	_bar_fill_style = _make_style(PERSONNEL_FILL, PERSONNEL_FILL, 0, 0)
+	_path_label_style = _make_style(Color(0.73, 0.71, 0.61, 0.96), Color(0.15, 0.17, 0.13, 0.55), 0, 1)
+	_path_label_over_style = _make_style(Color(0.55, 0.55, 0.50, 0.88), Color(0.15, 0.17, 0.13, 0.35), 0, 1)
 
 
 ## 配置要显示的单位，以及临时演示用的格位放置表。
@@ -860,60 +872,82 @@ func _marker_rect(unit_id: String) -> Rect2:
 # 面板、HUD 与模态框几何
 # ---------------------------------------------------------------------------
 
-func _panel_height(unit: UnitState) -> float:
-	var count := unit.weapons.size()
-	var center_need := 24.0 + float(count) * WEAPON_ROW_HEIGHT + maxf(0.0, float(count - 1)) * WEAPON_ROW_GAP
-	var content_height := maxf(PANEL_MIN_CONTENT_HEIGHT, center_need)
-	return PANEL_PADDING * 2.0 + PANEL_HEADER_HEIGHT + content_height
-
-
 func _panel_rect(unit: UnitState) -> Rect2:
-	var width := minf(PANEL_WIDTH, size.x - 36.0)
-	var height := _panel_height(unit)
-	return Rect2((size.x - width) * 0.5, size.y - height - PANEL_BOTTOM_MARGIN, width, height)
+	var width := minf(PANEL_WIDTH, maxf(300.0, size.x - 32.0))
+	var top := _hud_rect().end.y + 10.0
+	var height := maxf(360.0, size.y - top - PANEL_BOTTOM_MARGIN)
+	return Rect2(size.x - width - 16.0, top, width, height)
 
 
-func _panel_columns(panel: Rect2) -> Dictionary:
-	var content := Rect2(
-		panel.position + Vector2(PANEL_PADDING, PANEL_PADDING + PANEL_HEADER_HEIGHT),
-		panel.size - Vector2(PANEL_PADDING * 2.0, PANEL_PADDING * 2.0 + PANEL_HEADER_HEIGHT)
-	)
-	var left := Rect2(content.position, Vector2(PANEL_LEFT_WIDTH, content.size.y))
-	var right := Rect2(
-		Vector2(content.end.x - PANEL_RIGHT_WIDTH, content.position.y),
-		Vector2(PANEL_RIGHT_WIDTH, content.size.y)
-	)
-	var center_x := left.end.x + PANEL_GAP
-	var center_width := right.position.x - PANEL_GAP - center_x
-	var center := Rect2(Vector2(center_x, content.position.y), Vector2(center_width, content.size.y))
-	return {"left": left, "center": center, "right": right}
+## 右侧单位侧栏的纵向分区；单位详情固定在上方，步兵行动规划卡片接在下方。
+func _panel_layout(unit: UnitState) -> Dictionary:
+	var panel := _panel_rect(unit)
+	var content_x := panel.position.x + PANEL_PADDING
+	var content_width := panel.size.x - PANEL_PADDING * 2.0
+	var y := panel.position.y + PANEL_CONTENT_TOP
+
+	var strength := Rect2(content_x, y, content_width, PANEL_STRENGTH_HEIGHT)
+	y += PANEL_STRENGTH_HEIGHT + PANEL_SECTION_GAP
+	var wego := Rect2(content_x, y, content_width, PANEL_WEGO_HEIGHT)
+	y += PANEL_WEGO_HEIGHT + PANEL_SECTION_GAP
+
+	var row_count := unit.weapons.size()
+	var weapon_content_height := 24.0
+	if row_count > 0:
+		weapon_content_height = float(row_count) * WEAPON_ROW_HEIGHT + float(row_count - 1) * WEAPON_ROW_GAP
+	var weapons_height := PANEL_WEAPONS_HEADING + weapon_content_height
+	var weapons := Rect2(content_x, y, content_width, weapons_height)
+	y += weapons_height + PANEL_SECTION_GAP
+
+	var vehicle := Rect2(content_x, y, content_width, PANEL_VEHICLE_HEIGHT)
+	y += PANEL_VEHICLE_HEIGHT + PANEL_SECTION_GAP
+	var support := Rect2(content_x, y, content_width, PANEL_SUPPORT_HEIGHT)
+	y += PANEL_SUPPORT_HEIGHT + PANEL_SECTION_GAP
+
+	var content_height := panel.size.y - PANEL_CONTENT_TOP - 28.0
+	return {
+		"panel": panel,
+		"content": Rect2(content_x, panel.position.y + PANEL_CONTENT_TOP, content_width, content_height),
+		"strength": strength,
+		"wego": wego,
+		"weapons": weapons,
+		"vehicle": vehicle,
+		"support": support,
+		"planning_top": y,
+	}
 
 
 func _button_rects(unit: UnitState) -> Dictionary:
 	var rects: Dictionary = {}
-	var panel := _panel_rect(unit)
-	var columns := _panel_columns(panel)
-	var left: Rect2 = columns["left"]
-	var right: Rect2 = columns["right"]
+	var layout := _panel_layout(unit)
+	var panel: Rect2 = layout["panel"]
+	var wego: Rect2 = layout["wego"]
+	var vehicle: Rect2 = layout["vehicle"]
+	var support: Rect2 = layout["support"]
 
 	var order_gap := 5.0
 	var order_count := WegoTurn.COMMAND_DEFS.size()
-	var order_width := (left.size.x - order_gap * float(order_count - 1)) / float(order_count)
+	var order_width := (wego.size.x - order_gap * float(order_count - 1)) / float(order_count)
 	for i in range(order_count):
 		var order_id := str(WegoTurn.COMMAND_DEFS[i]["id"])
 		rects["order:" + order_id] = Rect2(
-			left.position.x + float(i) * (order_width + order_gap),
-			left.position.y + ORDERS_TOP, order_width, ORDERS_HEIGHT
+			wego.position.x + float(i) * (order_width + order_gap),
+			wego.position.y + SECTION_BUTTON_TOP, order_width, SECTION_BUTTON_HEIGHT
 		)
-	rects["mount"] = Rect2(right.position.x, right.position.y + MOUNT_TOP, right.size.x, MOUNT_HEIGHT)
-	var support_gap := 6.0
-	var support_width := (right.size.x - support_gap) * 0.5
-	rects["artillery"] = Rect2(right.position.x, right.position.y + SUPPORT_BUTTONS_TOP, support_width, SUPPORT_BUTTONS_HEIGHT)
-	rects["cas"] = Rect2(
-		right.position.x + support_width + support_gap, right.position.y + SUPPORT_BUTTONS_TOP,
-		support_width, SUPPORT_BUTTONS_HEIGHT
+	rects["mount"] = Rect2(
+		vehicle.position.x, vehicle.position.y + SECTION_BUTTON_TOP + VEHICLE_CARD_HEIGHT + 6.0,
+		vehicle.size.x, SECTION_BUTTON_HEIGHT
 	)
-	rects["panel_close"] = Rect2(panel.end.x - 34.0, panel.position.y + 12.0, 24.0, 24.0)
+	var support_gap := 6.0
+	var support_width := (support.size.x - support_gap) * 0.5
+	rects["artillery"] = Rect2(
+		support.position.x, support.position.y + SECTION_BUTTON_TOP, support_width, SECTION_BUTTON_HEIGHT
+	)
+	rects["cas"] = Rect2(
+		support.position.x + support_width + support_gap, support.position.y + SECTION_BUTTON_TOP,
+		support_width, SECTION_BUTTON_HEIGHT
+	)
+	rects["panel_close"] = Rect2(panel.end.x - 34.0, panel.position.y + 14.0, 24.0, 24.0)
 	return rects
 
 
@@ -982,9 +1016,13 @@ func _stance_panel_height() -> float:
 
 
 func _stance_panel_rect() -> Rect2:
-	var width := minf(SIDEBAR_WIDTH, maxf(300.0, size.x - 36.0))
-	var bar := _hud_rect()
-	return Rect2(size.x - width - SIDEBAR_MARGIN, bar.end.y + SIDEBAR_GAP, width, _stance_panel_height())
+	var unit := _selected_unit()
+	if unit == null:
+		return Rect2()
+	var layout := _panel_layout(unit)
+	var content: Rect2 = layout["content"]
+	var planning_y := float(layout["planning_top"])
+	return Rect2(content.position.x, planning_y, content.size.x, _stance_panel_height())
 
 
 func _stance_panel_button_rects() -> Dictionary:
@@ -1262,17 +1300,17 @@ func _draw_path_cell_tooltip() -> void:
 	var height := 96.0 + (15.0 if not extra.is_empty() else 0.0)
 	var anchor := _cell_screen(_hovered_path_cell)
 	var position := Vector2(anchor.x + 26.0, anchor.y - height - 12.0)
-	if position.x + width > size.x - 12.0:
+	var right_limit := size.x - 12.0
+	var selected_unit := _selected_unit()
+	if selected_unit != null:
+		right_limit = minf(right_limit, _panel_rect(selected_unit).position.x - 10.0)
+	if position.x + width > right_limit:
 		position.x = anchor.x - width - 26.0
 	var tooltip_rect := Rect2(position, Vector2(width, height))
-	var top_panel := _top_right_panel_rect()
-	if top_panel.size.x > 0.0 and tooltip_rect.intersects(top_panel.grow(4.0)):
-		position.x = top_panel.position.x - width - 8.0
-		tooltip_rect.position = position
 	if tooltip_rect.intersects(_hud_rect().grow(4.0)):
 		position.y = _hud_rect().end.y + 8.0
-	position.x = clampf(position.x, 12.0, size.x - width - 12.0)
-	position.y = clampf(position.y, 12.0, size.y - height - 12.0)
+	position.x = clampf(position.x, 12.0, maxf(12.0, right_limit - width))
+	position.y = clampf(position.y, 12.0, maxf(12.0, size.y - height - 12.0))
 	tooltip_rect = Rect2(position, Vector2(width, height))
 
 	draw_style_box(_tooltip_style, tooltip_rect)
@@ -1309,7 +1347,7 @@ func _stance_plan_time_text(unit: UnitState) -> String:
 		return "尚无路径"
 	return "计划 %s min / 本回合 %s min" % [
 		_format_minutes(float(timeline.get("planned_seconds", 0.0)) / 60.0),
-		_format_minutes(float(timeline.get("limit_seconds", 360.0)) / 60.0),
+		_format_minutes(float(timeline.get("limit_seconds", WegoTurn.TURN_SECONDS)) / 60.0),
 	]
 
 
@@ -1335,7 +1373,7 @@ func _draw_stance_panel() -> void:
 	if unit == null or not _turn.supports_stances(unit.id):
 		return
 	var panel := _stance_panel_rect()
-	draw_style_box(_panel_style, panel)
+	draw_style_box(_subpanel_style, panel)
 	var x := panel.position.x
 	var y := panel.position.y
 
@@ -1467,53 +1505,53 @@ func _tooltip_rows(unit: UnitState) -> Array:
 func _tooltip_rect(marker: Rect2, row_count: int) -> Rect2:
 	var height := TOOLTIP_PADDING * 2.0 + TOOLTIP_TOP_AREA + ROW_HEIGHT * float(row_count)
 	var position := Vector2(marker.end.x + 12.0, marker.position.y - 4.0)
-	if position.x + TOOLTIP_WIDTH > size.x - 12.0:
-		position.x = marker.position.x - TOOLTIP_WIDTH - 12.0
-	var bottom_limit := size.y - 12.0
+	var right_limit := size.x - 12.0
 	var selected := _selected_unit()
 	if selected != null:
-		bottom_limit = minf(bottom_limit, _panel_rect(selected).position.y - 10.0)
-	if position.y + height > bottom_limit:
-		position.y = bottom_limit - height
-	position.x = clampf(position.x, 12.0, maxf(12.0, size.x - TOOLTIP_WIDTH - 12.0))
-	position.y = clampf(position.y, 12.0, maxf(12.0, bottom_limit - height))
+		right_limit = minf(right_limit, _panel_rect(selected).position.x - 10.0)
+	if position.x + TOOLTIP_WIDTH > right_limit:
+		position.x = marker.position.x - TOOLTIP_WIDTH - 12.0
+	if position.y + height > size.y - 12.0:
+		position.y = size.y - 12.0 - height
+	position.x = clampf(position.x, 12.0, maxf(12.0, right_limit - TOOLTIP_WIDTH))
+	position.y = clampf(position.y, 12.0, maxf(12.0, size.y - 12.0 - height))
 	return Rect2(position, Vector2(TOOLTIP_WIDTH, height))
 
 
 func _draw_panel(unit: UnitState) -> void:
-	var panel := _panel_rect(unit)
+	var layout := _panel_layout(unit)
+	var panel: Rect2 = layout["panel"]
 	draw_style_box(_panel_style, panel)
-	var columns := _panel_columns(panel)
-	var content_top: float = columns["left"].position.y
+	var rects := _button_rects(unit)
 
-	var icon_rect := Rect2(panel.position.x + 16.0, panel.position.y + 24.0, 28.0, 20.0)
+	var icon_rect := Rect2(panel.position.x + PANEL_PADDING, panel.position.y + 18.0, 48.0, 38.0)
 	_draw_mini_app6(icon_rect, unit.category)
 	var title := unit.name if not unit.name.is_empty() else "未命名单位"
-	_draw_text(_font_bold, Vector2(panel.position.x + 54.0, panel.position.y + 39.0), title, 15, PANEL_TEXT)
+	var title_x := panel.position.x + PANEL_PADDING + 60.0
+	_draw_text(_font_bold, Vector2(title_x, panel.position.y + 32.0), title, 15, PANEL_TEXT)
 	var tag_color := APP6_BLUE if unit.category == "armor" else PANEL_GREEN
 	var tag_text := "ARMOR" if unit.category == "armor" else ("INFANTRY" if unit.category == "infantry" else unit.category.to_upper())
-	_draw_text(_font_bold, Vector2(panel.position.x + 54.0 + _text_width(title, _font_bold, 15) + 12.0, panel.position.y + 38.0), tag_text, 8, tag_color)
+	_draw_text(_font_bold, Vector2(title_x + _text_width(title, _font_bold, 15) + 10.0, panel.position.y + 31.0), tag_text, 8, tag_color)
+	_draw_text(_font_ui, Vector2(title_x, panel.position.y + 47.0), unit.id, 8, PANEL_DIM)
+	draw_line(Vector2(panel.position.x + PANEL_PADDING, panel.position.y + 64.0), Vector2(panel.end.x - PANEL_PADDING, panel.position.y + 64.0), PANEL_DIVIDER, 1.0)
+	_draw_button(rects["panel_close"], "×", false, _hovered_button_id == "panel_close", false, 15)
 
-	var close_rect: Rect2 = _button_rects(unit)["panel_close"]
-	_draw_text_right(_font_ui, close_rect.position.x - 12.0, panel.position.y + 37.0, unit.id, 9, PANEL_DIM)
-	draw_line(Vector2(panel.position.x + 16.0, content_top - 8.0), Vector2(panel.end.x - 16.0, content_top - 8.0), PANEL_DIVIDER, 1.0)
+	_draw_strength_section(unit, layout["strength"])
+	_draw_orders_section(unit, layout["wego"])
+	_draw_weapons_section(unit, layout["weapons"])
+	_draw_vehicle_section(unit, layout["vehicle"])
+	_draw_support_section(unit, layout["support"])
 
-	var left: Rect2 = columns["left"]
-	var center: Rect2 = columns["center"]
-	var right: Rect2 = columns["right"]
-	draw_line(Vector2(left.end.x + PANEL_GAP * 0.5, content_top + 4.0), Vector2(left.end.x + PANEL_GAP * 0.5, columns["left"].end.y - 4.0), PANEL_DIVIDER, 1.0)
-	draw_line(Vector2(right.position.x - PANEL_GAP * 0.5, content_top + 4.0), Vector2(right.position.x - PANEL_GAP * 0.5, columns["right"].end.y - 4.0), PANEL_DIVIDER, 1.0)
-
-	_draw_left_column(unit, left)
-	_draw_weapons_column(unit, center)
-	_draw_right_column(unit, right)
-	_draw_button(close_rect, "×", false, _hovered_button_id == "panel_close", false, 15)
+	draw_line(Vector2(panel.position.x + PANEL_PADDING, panel.end.y - 34.0), Vector2(panel.end.x - PANEL_PADDING, panel.end.y - 34.0), PANEL_DIVIDER, 1.0)
+	_draw_text_centered(
+		_font_ui, Rect2(panel.position.x + PANEL_PADDING, panel.end.y - 34.0, panel.size.x - PANEL_PADDING * 2.0, 26.0),
+		"左键选择单位 · 右键设置路线 / 姿态", 8, PANEL_DIM
+	)
 
 
-func _draw_left_column(unit: UnitState, rect: Rect2) -> void:
+func _draw_strength_section(unit: UnitState, rect: Rect2) -> void:
 	var x := rect.position.x
 	var top := rect.position.y
-
 	var min_crews := _min_crew_values(unit)
 	var critical_crew := 0
 	for value in min_crews:
@@ -1543,8 +1581,11 @@ func _draw_left_column(unit: UnitState, rect: Rect2) -> void:
 	var exposure_color: Color = exposure.get("color", PANEL_GREEN)
 	_draw_state_tile(Rect2(x + tile_width + 8.0, tile_y, tile_width, 44.0), "暴露等级", str(exposure.get("label", "低")), exposure_color)
 
-	draw_rect(Rect2(x, top + 124.0, 3.0, 9.0), PANEL_ACCENT)
-	_draw_text(_font_ui, Vector2(x + 9.0, top + 132.0), "WEGO 指令", 10, PANEL_MUTED)
+
+func _draw_orders_section(unit: UnitState, rect: Rect2) -> void:
+	var x := rect.position.x
+	var top := rect.position.y
+	_draw_text(_font_bold, Vector2(x, top + 12.0), "WEGO 指令", 10, PANEL_TEXT)
 	var plan_hint := "已锁定"
 	if _turn.is_plan_phase():
 		if _turn.supports_stances(unit.id) and _edit_mode == "stance":
@@ -1555,7 +1596,7 @@ func _draw_left_column(unit: UnitState, rect: Rect2) -> void:
 		plan_hint = "执行中"
 	elif _turn.is_after_action():
 		plan_hint = "执行结束"
-	_draw_text_right(_font_ui, rect.end.x, top + 132.0, plan_hint, 9, PANEL_DIM)
+	_draw_text_right(_font_ui, rect.end.x, top + 12.0, plan_hint, 9, PANEL_DIM)
 
 	var rects := _button_rects(unit)
 	var current_order := _order_for(unit)
@@ -1590,18 +1631,18 @@ func _exposure_level(signature: float) -> Dictionary:
 	if signature < 50.0:
 		return {"label": "中", "color": PANEL_AMBER}
 	if signature < 75.0:
-		return {"label": "高", "color": Color("#e08a52")}
+		return {"label": "高", "color": Color("#9a5b26")}
 	return {"label": "极高", "color": PANEL_RED}
 
 
-func _draw_weapons_column(unit: UnitState, rect: Rect2) -> void:
+func _draw_weapons_section(unit: UnitState, rect: Rect2) -> void:
 	var x := rect.position.x
 	var top := rect.position.y
-	_draw_text(_font_ui, Vector2(x, top + 13.0), "武器", 12, PANEL_TEXT)
+	_draw_text(_font_bold, Vector2(x, top + 13.0), "武器", 11, PANEL_TEXT)
 	_draw_text_right(_font_ui, rect.end.x, top + 12.0, "%d 件 · 关键状态" % unit.weapons.size(), 9, PANEL_DIM)
-	var y := top + 24.0
+	var y := top + PANEL_WEAPONS_HEADING
 	if unit.weapons.is_empty():
-		_draw_text(_font_ui, Vector2(x, y + 20.0), "未装备武器", 11, PANEL_DIM)
+		_draw_text(_font_ui, Vector2(x, y + 18.0), "未装备武器", 11, PANEL_DIM)
 		return
 	for weapon in unit.weapons:
 		_draw_weapon_row(weapon, Rect2(x, y, rect.size.x, WEAPON_ROW_HEIGHT))
@@ -1611,7 +1652,7 @@ func _draw_weapons_column(unit: UnitState, rect: Rect2) -> void:
 func _draw_weapon_row(weapon: Dictionary, row: Rect2) -> void:
 	draw_style_box(_weapon_row_style, row)
 	var weapon_name := str(weapon.get("name", weapon.get("id", "")))
-	_draw_text(_font_ui, Vector2(row.position.x + 12.0, row.position.y + 22.0), weapon_name, 12, PANEL_TEXT)
+	_draw_text(_font_bold, Vector2(row.position.x + 10.0, row.position.y + 16.0), weapon_name, 11, PANEL_TEXT)
 
 	var chips: Array = []
 	var ammo = weapon.get("ammo", "Normal")
@@ -1627,36 +1668,36 @@ func _draw_weapon_row(weapon: Dictionary, row: Rect2) -> void:
 		chips.append(["即用", _chip_green_style, PANEL_GREEN])
 	chips.append(["暴露 %d" % int(round(float(weapon.get("firing_signature", 0.0)))), _chip_neutral_style, PANEL_MUTED])
 
-	var cursor_x := row.end.x - 10.0
+	var cursor_x := row.end.x - 8.0
 	for i in range(chips.size() - 1, -1, -1):
 		var chip_text := str(chips[i][0])
 		var chip_style: StyleBoxFlat = chips[i][1]
 		var chip_color: Color = chips[i][2]
-		var chip_width := _text_width(chip_text, _font_ui, 9) + 12.0
-		var chip_rect := Rect2(cursor_x - chip_width, row.position.y + 8.0, chip_width, 18.0)
+		var chip_width := _text_width(chip_text, _font_ui, 8) + 10.0
+		var chip_rect := Rect2(cursor_x - chip_width, row.position.y + 21.0, chip_width, 16.0)
 		draw_style_box(chip_style, chip_rect)
-		_draw_text_centered(_font_ui, chip_rect, chip_text, 9, chip_color)
-		cursor_x -= chip_width + 5.0
+		_draw_text_centered(_font_ui, chip_rect, chip_text, 8, chip_color)
+		cursor_x -= chip_width + 4.0
 
 
-func _draw_right_column(unit: UnitState, rect: Rect2) -> void:
+func _draw_vehicle_section(unit: UnitState, rect: Rect2) -> void:
 	var x := rect.position.x
 	var top := rect.position.y
 	var vehicle := _vehicle_for(unit)
-	_draw_text(_font_ui, Vector2(x, top + 12.0), "关联载具", 10, PANEL_MUTED)
+	_draw_text(_font_bold, Vector2(x, top + 12.0), "关联载具", 10, PANEL_TEXT)
 
-	var card_rect := Rect2(x, top + 18.0, rect.size.x, 64.0)
+	var card_rect := Rect2(x, top + SECTION_BUTTON_TOP, rect.size.x, VEHICLE_CARD_HEIGHT)
 	draw_style_box(_tile_style, card_rect)
 	if vehicle != null:
 		var vehicle_name := vehicle.name if not vehicle.name.is_empty() else vehicle.id
-		_draw_text(_font_bold, Vector2(x + 10.0, card_rect.position.y + 20.0), vehicle_name, 12, PANEL_TEXT)
-		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 36.0), "压制 %.1f · 兵力 %d 人" % [vehicle.suppression, vehicle.personnel], 9, PANEL_MUTED)
+		_draw_text(_font_bold, Vector2(x + 10.0, card_rect.position.y + 19.0), vehicle_name, 11, PANEL_TEXT)
+		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 35.0), "压制 %.1f · 兵力 %d 人" % [vehicle.suppression, vehicle.personnel], 9, PANEL_MUTED)
 		var vehicle_exposure := _exposure_level(vehicle.battlefield_signature)
 		var mount_state := "本单位在车内" if unit.in_vehicle else "本单位在车外"
-		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 52.0), "暴露 %s · %s" % [str(vehicle_exposure.get("label", "低")), mount_state], 9, PANEL_MUTED)
+		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 49.0), "暴露 %s · %s" % [str(vehicle_exposure.get("label", "低")), mount_state], 8, PANEL_MUTED)
 	else:
-		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 27.0), "无关联载具", 12, PANEL_DIM)
-		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 46.0), "该单位当前未配属载具", 9, PANEL_DIM)
+		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 24.0), "无关联载具", 11, PANEL_DIM)
+		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 42.0), "该单位当前未配属载具", 9, PANEL_DIM)
 
 	var rects := _button_rects(unit)
 	var mount_rect: Rect2 = rects["mount"]
@@ -1664,17 +1705,22 @@ func _draw_right_column(unit: UnitState, rect: Rect2) -> void:
 	var mount_label := "下车" if unit.in_vehicle else "上车"
 	if vehicle == null:
 		mount_label = "无关联载具"
-	_draw_button(mount_rect, mount_label, unit.in_vehicle and vehicle != null, "mount" == _hovered_button_id, not mount_enabled, 11)
+	_draw_button(mount_rect, mount_label, unit.in_vehicle and vehicle != null, "mount" == _hovered_button_id, not mount_enabled, 10)
 
-	_draw_text(_font_ui, Vector2(x, top + SUPPORT_LABEL_TOP + 12.0), "支援请求", 10, PANEL_MUTED)
-	_draw_text_right(_font_ui, rect.end.x, top + SUPPORT_LABEL_TOP + 12.0, "UI 占位", 9, PANEL_DIM)
+
+func _draw_support_section(unit: UnitState, rect: Rect2) -> void:
+	var x := rect.position.x
+	var top := rect.position.y
+	_draw_text(_font_bold, Vector2(x, top + 12.0), "支援请求", 10, PANEL_TEXT)
+	_draw_text_right(_font_ui, rect.end.x, top + 12.0, "计划标记", 9, PANEL_DIM)
+	var rects := _button_rects(unit)
 	var artillery_rect: Rect2 = rects["artillery"]
 	var cas_rect: Rect2 = rects["cas"]
 	var support_editable := _plan_editable()
 	var artillery_on := _support_requested(unit.id, "artillery")
 	var cas_on := _support_requested(unit.id, "cas")
-	_draw_button(artillery_rect, "已请求火炮" if artillery_on else "火炮压制请求", artillery_on, "artillery" == _hovered_button_id, not support_editable, 10)
-	_draw_button(cas_rect, "已请求 CAS" if cas_on else "CAS 请求", cas_on, "cas" == _hovered_button_id, not support_editable, 10)
+	_draw_button(artillery_rect, "已请求火炮" if artillery_on else "火炮压制请求", artillery_on, "artillery" == _hovered_button_id, not support_editable, 9)
+	_draw_button(cas_rect, "已请求 CAS" if cas_on else "CAS 请求", cas_on, "cas" == _hovered_button_id, not support_editable, 9)
 
 
 # ---------------------------------------------------------------------------
@@ -1707,7 +1753,7 @@ func _draw_turn_hud() -> void:
 	draw_circle(badge_center, 18.0, Color(1.0, 1.0, 1.0, 0.035))
 	draw_arc(badge_center, 18.0, 0.0, TAU, 40, Color(phase_color.r, phase_color.g, phase_color.b, 0.88), 1.6, true)
 	_draw_text_centered(_font_bold, Rect2(badge_center - Vector2(18.0, 18.0), Vector2(36.0, 36.0)), str(_turn.turn_number), 14, PANEL_TEXT)
-	_draw_text(_font_ui, Vector2(x + 62.0, y + 21.0), "WEGO  ·  6 分钟 / 回合", 8, PANEL_DIM)
+	_draw_text(_font_ui, Vector2(x + 62.0, y + 21.0), "WEGO  ·  %d 分钟 / 回合" % int(round(_turn.turn_seconds / 60.0)), 8, PANEL_DIM)
 	_draw_text(_font_bold, Vector2(x + 62.0, y + 40.0), phase_text, 15, phase_color)
 
 	if _turn.is_plan_phase():
@@ -1744,8 +1790,9 @@ func _draw_execute_top_bar(bar: Rect2) -> void:
 	var ratio := clampf(_execution_elapsed / maxf(_turn.turn_seconds, 0.001), 0.0, 1.0)
 	if ratio > 0.0:
 		draw_style_box(_bar_fill_style, Rect2(track.position, Vector2(maxf(track.size.x * ratio, 4.0), track.size.y)))
-	for i in range(1, 12):
-		var tick_x := track.position.x + track.size.x * (float(i) / 12.0)
+	var tick_count := maxi(int(round(_turn.turn_seconds / 30.0)), 1)
+	for i in range(1, tick_count):
+		var tick_x := track.position.x + track.size.x * (float(i) / float(tick_count))
 		draw_line(Vector2(tick_x, track.position.y + track.size.y), Vector2(tick_x, track.position.y + track.size.y + 3.0), Color(1.0, 1.0, 1.0, 0.16), 1.0)
 
 	var buttons := _hud_time_button_rects()
@@ -1770,7 +1817,7 @@ func _draw_lock_modal() -> void:
 	_draw_text(
 		_font_ui,
 		Vector2(x + 24.0, y + 53.0),
-		"第 %d 回合 · 1 回合 = 6 分钟 · 锁定后进入执行阶段，计划不可再改" % _turn.turn_number,
+		"第 %d 回合 · 1 回合 = %d 分钟 · 锁定后进入执行阶段，计划不可再改" % [_turn.turn_number, int(round(_turn.turn_seconds / 60.0))],
 		10, PANEL_MUTED
 	)
 	draw_line(Vector2(x + 20.0, y + 63.0), Vector2(rect.end.x - 20.0, y + 63.0), PANEL_BORDER, 1.0)

@@ -5,7 +5,7 @@ extends RefCounted
 
 enum Phase { PLAN, EXECUTE, AFTER_ACTION }
 
-const TURN_SECONDS := 360.0
+const TURN_SECONDS := 600.0
 const TIME_EPSILON := 0.0001
 const COMMAND_DEFS: Array = [
 	{"id": "hold", "label": "待机", "moves": false},
@@ -330,7 +330,7 @@ func lock_plan(grid: HexGrid, start_cells: Dictionary) -> bool:
 	return true
 
 
-## 执行时间轴走到 6 分钟末尾：进入“执行结束、等待确认”状态，不直接跳下一回合。
+## 执行时间轴走到回合末尾：进入“执行结束、等待确认”状态，不直接跳下一回合。
 func complete_execution() -> bool:
 	if phase != Phase.EXECUTE:
 		return false
