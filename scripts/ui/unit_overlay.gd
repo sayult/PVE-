@@ -3,23 +3,26 @@ extends Control
 ## 单位标注与交互层：APP-6 图标、悬停详情、点选面板、回合 HUD、路点规划与锁定确认。
 ## 规划与执行由 WegoTurn 管理；本层负责显示、输入和移动插值动画。
 
-const MARKER_SIZE := Vector2(46.0, 34.0)
-const APP6_BLUE := Color("#6bb4f0")
-const APP6_BLUE_HOVER := Color("#b7ddff")
-const MARKER_FILL := Color(0.035, 0.075, 0.105, 0.94)
-const MARKER_SYMBOL := Color("#eaf3fa")
-const HOVER_HALO := Color("#f0bd6a")
+const MARKER_SIZE := Vector2(50.0, 40.0)
+const APP6_BLUE := Color("#1F4D6A")
+const APP6_BLUE_HOVER := Color("#2E6C8E")
+const MARKER_FILL := Color("#CFC597")
+const MARKER_SYMBOL := Color("#20251D")
+const HOVER_HALO := Color("#F3C84A")
+const MARKER_BORDER := Color("#2C3228")
+const ROUTE_ARMOR := Color("#7DC4F2")
+const ROUTE_INFANTRY := Color("#A6D987")
 
 const TOOLTIP_WIDTH := 304.0
 const TOOLTIP_PADDING := 14.0
 const TOOLTIP_TOP_AREA := 45.0
 const ROW_HEIGHT := 21.0
 const VALUE_COLUMN_X := 150.0
-const TOOLTIP_BG := Color(0.043, 0.066, 0.086, 0.98)
-const TOOLTIP_BORDER := Color("#344A56")
-const TOOLTIP_TEXT := Color("#EAF0F3")
-const TOOLTIP_MUTED := Color("#95A6B0")
-const TOOLTIP_DIM := Color("#617681")
+const TOOLTIP_BG := Color(0.64, 0.655, 0.59, 0.98)
+const TOOLTIP_BORDER := Color("#2F342B")
+const TOOLTIP_TEXT := Color("#1B1F19")
+const TOOLTIP_MUTED := Color("#373D34")
+const TOOLTIP_DIM := Color("#4E544A")
 
 const PANEL_WIDTH := 1160.0
 const PANEL_PADDING := 16.0
@@ -29,18 +32,18 @@ const PANEL_BOTTOM_MARGIN := 16.0
 const PANEL_LEFT_WIDTH := 286.0
 const PANEL_RIGHT_WIDTH := 300.0
 const PANEL_MIN_CONTENT_HEIGHT := 188.0
-const PANEL_BG := Color(0.041, 0.063, 0.082, 0.95)
-const PANEL_BORDER := Color("#344A56")
-const PANEL_DIVIDER := Color(1.0, 1.0, 1.0, 0.07)
-const PANEL_TEXT := Color("#EAF0F3")
-const PANEL_MUTED := Color("#95A6B0")
-const PANEL_DIM := Color("#617681")
-const PANEL_ACCENT := Color("#E2AB55")
-const PANEL_ACCENT_BRIGHT := Color("#F5CA7B")
-const PANEL_GREEN := Color("#7FBF93")
-const PANEL_AMBER := Color("#E3A95C")
-const PANEL_RED := Color("#D86B5F")
-const PERSONNEL_FILL := Color("#62A9C6")
+const PANEL_BG := Color(0.596, 0.612, 0.553, 0.96)
+const PANEL_BORDER := Color("#2F342B")
+const PANEL_DIVIDER := Color(0.0, 0.0, 0.0, 0.16)
+const PANEL_TEXT := Color("#1B1F19")
+const PANEL_MUTED := Color("#373D34")
+const PANEL_DIM := Color("#4E544A")
+const PANEL_ACCENT := Color("#7B5A18")
+const PANEL_ACCENT_BRIGHT := Color("#573D0E")
+const PANEL_GREEN := Color("#2F5B38")
+const PANEL_AMBER := Color("#6B4910")
+const PANEL_RED := Color("#7A2E27")
+const PERSONNEL_FILL := Color("#3F7F96")
 
 const WEAPON_ROW_HEIGHT := 34.0
 const WEAPON_ROW_GAP := 6.0
@@ -155,29 +158,29 @@ func _ready() -> void:
 	_panel_style.shadow_color = Color(0.0, 0.0, 0.0, 0.46)
 	_panel_style.shadow_size = 14
 	_panel_style.shadow_offset = Vector2(0.0, 5.0)
-	_hud_style = _make_style(Color(0.038, 0.060, 0.078, 0.96), PANEL_BORDER, 11, 1)
-	_hud_style.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
+	_hud_style = _make_style(Color(0.612, 0.628, 0.565, 0.97), PANEL_BORDER, 11, 1)
+	_hud_style.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
 	_hud_style.shadow_size = 12
 	_hud_style.shadow_offset = Vector2(0.0, 4.0)
-	_modal_style = _make_style(Color(0.040, 0.062, 0.080, 0.98), PANEL_BORDER, 14, 1)
+	_modal_style = _make_style(Color(0.62, 0.635, 0.575, 0.985), PANEL_BORDER, 14, 1)
 	_modal_style.shadow_color = Color(0.0, 0.0, 0.0, 0.60)
 	_modal_style.shadow_size = 22
 	_modal_style.shadow_offset = Vector2(0.0, 8.0)
-	_tile_style = _make_style(Color(1.0, 1.0, 1.0, 0.042), Color(1.0, 1.0, 1.0, 0.075), 6, 1)
-	_weapon_row_style = _make_style(Color(1.0, 1.0, 1.0, 0.035), Color(1.0, 1.0, 1.0, 0.065), 6, 1)
-	_button_normal_style = _make_style(Color(1.0, 1.0, 1.0, 0.045), Color(1.0, 1.0, 1.0, 0.10), 6, 1)
-	_button_hover_style = _make_style(Color(1.0, 1.0, 1.0, 0.10), Color(1.0, 1.0, 1.0, 0.26), 6, 1)
-	_button_active_style = _make_style(Color(0.886, 0.671, 0.314, 0.20), PANEL_ACCENT, 6, 1)
-	_button_disabled_style = _make_style(Color(1.0, 1.0, 1.0, 0.022), Color(1.0, 1.0, 1.0, 0.045), 6, 1)
-	_button_primary_style = _make_style(PANEL_ACCENT, PANEL_ACCENT, 6, 1)
-	_button_primary_hover_style = _make_style(PANEL_ACCENT_BRIGHT, PANEL_ACCENT_BRIGHT, 6, 1)
-	_chip_neutral_style = _make_style(Color(1.0, 1.0, 1.0, 0.05), Color(1.0, 1.0, 1.0, 0.08), 4, 1)
-	_chip_green_style = _make_style(Color(0.50, 0.75, 0.58, 0.13), Color(0.50, 0.75, 0.58, 0.28), 4, 1)
-	_chip_amber_style = _make_style(Color(0.89, 0.66, 0.36, 0.14), Color(0.89, 0.66, 0.36, 0.34), 4, 1)
-	_bar_bg_style = _make_style(Color(0.11, 0.16, 0.20, 0.95), Color(1.0, 1.0, 1.0, 0.06), 5, 1)
+	_tile_style = _make_style(Color(0.0, 0.0, 0.0, 0.065), Color(0.0, 0.0, 0.0, 0.15), 6, 1)
+	_weapon_row_style = _make_style(Color(0.0, 0.0, 0.0, 0.045), Color(0.0, 0.0, 0.0, 0.12), 6, 1)
+	_button_normal_style = _make_style(Color(0.0, 0.0, 0.0, 0.07), Color(0.0, 0.0, 0.0, 0.18), 6, 1)
+	_button_hover_style = _make_style(Color(0.0, 0.0, 0.0, 0.14), Color(0.0, 0.0, 0.0, 0.30), 6, 1)
+	_button_active_style = _make_style(Color(0.80, 0.65, 0.30, 0.30), Color("#6E5218"), 6, 1)
+	_button_disabled_style = _make_style(Color(0.0, 0.0, 0.0, 0.03), Color(0.0, 0.0, 0.0, 0.08), 6, 1)
+	_button_primary_style = _make_style(Color("#343A30"), Color("#1D211B"), 6, 1)
+	_button_primary_hover_style = _make_style(Color("#444B3B"), Color("#1D211B"), 6, 1)
+	_chip_neutral_style = _make_style(Color(0.0, 0.0, 0.0, 0.06), Color(0.0, 0.0, 0.0, 0.14), 4, 1)
+	_chip_green_style = _make_style(Color(0.20, 0.45, 0.25, 0.18), Color(0.20, 0.40, 0.23, 0.45), 4, 1)
+	_chip_amber_style = _make_style(Color(0.65, 0.45, 0.15, 0.18), Color(0.55, 0.38, 0.12, 0.42), 4, 1)
+	_bar_bg_style = _make_style(Color(0.0, 0.0, 0.0, 0.18), Color(0.0, 0.0, 0.0, 0.14), 5, 1)
 	_bar_fill_style = _make_style(PERSONNEL_FILL, PERSONNEL_FILL, 5, 0)
-	_path_label_style = _make_style(Color(0.030, 0.052, 0.070, 0.95), Color(0.56, 0.69, 0.77, 0.32), 4, 1)
-	_path_label_over_style = _make_style(Color(0.030, 0.052, 0.070, 0.82), Color(0.56, 0.69, 0.77, 0.18), 4, 1)
+	_path_label_style = _make_style(Color(0.73, 0.71, 0.61, 0.96), Color(0.15, 0.17, 0.13, 0.55), 4, 1)
+	_path_label_over_style = _make_style(Color(0.55, 0.55, 0.50, 0.88), Color(0.15, 0.17, 0.13, 0.35), 4, 1)
 
 
 ## 配置要显示的单位，以及临时演示用的格位放置表。
@@ -915,7 +918,8 @@ func _button_rects(unit: UnitState) -> Dictionary:
 
 
 func _hud_rect() -> Rect2:
-	return Rect2(TOP_BAR_MARGIN, TOP_BAR_MARGIN, maxf(900.0, size.x - TOP_BAR_MARGIN * 2.0), TOP_BAR_HEIGHT)
+	var width := minf(1120.0, maxf(900.0, size.x - TOP_BAR_MARGIN * 2.0))
+	return Rect2((size.x - width) * 0.5, TOP_BAR_MARGIN, width, TOP_BAR_HEIGHT)
 
 
 func _hud_lock_rect() -> Rect2:
@@ -1080,11 +1084,11 @@ func _cell_screen(cell: Vector2i) -> Vector2:
 func _unit_route_color(unit: UnitState) -> Color:
 	match unit.category:
 		"armor":
-			return APP6_BLUE
+			return ROUTE_ARMOR
 		"infantry":
-			return PANEL_GREEN
+			return ROUTE_INFANTRY
 		_:
-			return PANEL_ACCENT
+			return HOVER_HALO
 
 
 func _draw_waypoint_layer() -> void:
@@ -1129,17 +1133,17 @@ func _draw_waypoint_layer() -> void:
 			var center := _cell_screen(cell)
 			var is_selected_waypoint := highlighted and unit.id == _selected_waypoint_unit_id and index == _selected_waypoint_index
 			var radius := 11.0 if is_selected_waypoint else (9.0 if highlighted else 7.5)
-			draw_circle(center, radius + 2.5, Color(0.0, 0.0, 0.0, 0.45))
-			draw_circle(center, radius, Color(0.035, 0.060, 0.080, 0.96))
+			draw_circle(center, radius + 2.5, Color(0.0, 0.0, 0.0, 0.36))
+			draw_circle(center, radius, Color(0.77, 0.74, 0.62, 0.98))
 			if is_selected_waypoint:
-				draw_arc(center, radius + 4.0, 0.0, TAU, 28, Color(HOVER_HALO, 0.85), 2.0, true)
-			var border_color := Color(color.r, color.g, color.b, 1.0 if highlighted else 0.55)
-			draw_arc(center, radius, 0.0, TAU, 28, border_color, 2.0 if highlighted else 1.4, true)
+				draw_arc(center, radius + 4.0, 0.0, TAU, 28, HOVER_HALO, 2.4, true)
+			var border_color := Color(color.r, color.g, color.b, 1.0 if highlighted else 0.75)
+			draw_arc(center, radius, 0.0, TAU, 28, border_color, 2.0 if highlighted else 1.6, true)
 			_draw_text_centered(
 				_font_ui,
 				Rect2(center - Vector2(radius, radius), Vector2(radius * 2.0, radius * 2.0)),
 				str(index + 1), 9 if highlighted else 8,
-				PANEL_TEXT if highlighted else PANEL_MUTED
+				Color("#1B1F19")
 			)
 
 
@@ -1205,7 +1209,7 @@ func _draw_path_time_labels() -> void:
 		draw_style_box(_path_label_style if reachable else _path_label_over_style, label_rect)
 		_draw_text_centered(_font_ui, label_rect, text, 8, PANEL_TEXT if reachable else PANEL_DIM)
 		if cell == _hovered_path_cell:
-			draw_rect(label_rect.grow(1.5), Color(PANEL_ACCENT_BRIGHT, 0.55), false, 1.0)
+			draw_rect(label_rect.grow(1.5), Color(MARKER_BORDER, 0.65), false, 1.0)
 
 
 func _stance_entry_rate_text(entry: Dictionary) -> String:
@@ -1385,13 +1389,18 @@ func _draw_top_right_panel() -> void:
 
 
 func _draw_marker(unit: UnitState, rect: Rect2, hovered: bool, selected: bool) -> void:
-	draw_rect(Rect2(rect.position + Vector2(2.5, 3.0), rect.size), Color(0.0, 0.0, 0.0, 0.45))
+	draw_rect(Rect2(rect.position + Vector2(2.5, 3.0), rect.size), Color(0.0, 0.0, 0.0, 0.42))
 	draw_rect(rect, MARKER_FILL)
-	draw_rect(rect, APP6_BLUE_HOVER if (hovered or selected) else APP6_BLUE, false, 2.0)
-	if selected or hovered:
-		var halo_alpha := 0.95 if selected else 0.55
-		draw_rect(rect.grow(3.0), Color(HOVER_HALO, halo_alpha), false, 2.0 if selected else 1.4)
-	_draw_app6_symbol(unit.category, rect.get_center(), rect.size.x * 0.30, rect.size.y * 0.22, MARKER_SYMBOL, 1.8)
+	var band_color := ROUTE_ARMOR if unit.category == "armor" else (ROUTE_INFANTRY if unit.category == "infantry" else HOVER_HALO)
+	draw_rect(Rect2(rect.position, Vector2(rect.size.x, 5.0)), band_color)
+	draw_rect(Rect2(rect.position + Vector2(1.5, 6.5), Vector2(rect.size.x - 3.0, rect.size.y - 8.0)), Color(1.0, 1.0, 1.0, 0.10), false, 1.0)
+	draw_rect(rect, MARKER_BORDER, false, 2.0)
+	if selected:
+		draw_rect(rect.grow(3.0), HOVER_HALO, false, 2.6)
+	elif hovered:
+		draw_rect(rect.grow(2.2), Color(1.0, 0.94, 0.78, 0.90), false, 1.6)
+	_draw_app6_symbol(unit.category, rect.get_center() + Vector2(0.0, -3.0), rect.size.x * 0.27, rect.size.y * 0.18, MARKER_SYMBOL, 1.8)
+	_draw_text_right(_font_bold, rect.end.x - 6.0, rect.end.y - 5.0, str(unit.personnel), 9, MARKER_SYMBOL)
 
 
 ## APP-6 友军框内的基本兵种符号：装甲 = 椭圆，步兵 = 交叉线。
@@ -1848,7 +1857,7 @@ func _draw_button(rect: Rect2, text: String, active: bool, hovered: bool, disabl
 
 func _draw_primary_button(rect: Rect2, text: String, hovered: bool, disabled: bool, font_size: int) -> void:
 	var style := _button_primary_style
-	var text_color := Color("#111B21")
+	var text_color := Color("#F2E8CB")
 	if disabled:
 		style = _button_disabled_style
 		text_color = PANEL_DIM
@@ -1872,8 +1881,10 @@ func _category_label(category: String) -> String:
 
 func _draw_mini_app6(rect: Rect2, category: String) -> void:
 	draw_rect(rect, MARKER_FILL)
-	draw_rect(rect, APP6_BLUE, false, 1.5)
-	_draw_app6_symbol(category, rect.get_center(), rect.size.x * 0.30, rect.size.y * 0.22, MARKER_SYMBOL, 1.3)
+	var band_color := ROUTE_ARMOR if category == "armor" else (ROUTE_INFANTRY if category == "infantry" else HOVER_HALO)
+	draw_rect(Rect2(rect.position, Vector2(rect.size.x, 3.0)), band_color)
+	draw_rect(rect, MARKER_BORDER, false, 1.5)
+	_draw_app6_symbol(category, rect.get_center() + Vector2(0.0, 1.0), rect.size.x * 0.28, rect.size.y * 0.22, MARKER_SYMBOL, 1.3)
 
 
 func _draw_ellipse(center: Vector2, radii: Vector2, color: Color, width: float) -> void:
