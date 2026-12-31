@@ -28,6 +28,8 @@ var default_stance_id := "tactical_move"
 var stance_commands: Dictionary = {}
 ## 锁定执行时按单位保存姿态时间轴。
 var timelines: Dictionary = {}
+## 每个单位当前生效的步兵姿态；跨回合继续计划时沿用上一回合结束时的姿态。
+var active_stances: Dictionary = {}
 ## 地图地形/通过代价；为空时全部按开阔地面 1.0 处理。
 var terrain_map: TerrainMap
 
@@ -54,6 +56,9 @@ func initialize(
 	default_stance_id = p_default_stance_id if not p_default_stance_id.is_empty() else UnitRegistry.default_stance_id()
 	if not stance_defs.has(default_stance_id) and not stance_defs.is_empty():
 		default_stance_id = str(stance_defs.keys()[0])
+	active_stances.clear()
+	for unit in units:
+		active_stances[unit.id] = default_stance_id
 	phase = Phase.PLAN
 	turn_number = 1
 
@@ -195,9 +200,12 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 		return {}
 
 	var entries: Array[Dictionary] = []
-	var active_stance := default_stance_id
-	if not stance_defs.has(active_stance) and not stance_defs.is_empty():
-		active_stance = str(stance_defs.keys()[0])
+	var start_stance_id := str(active_stances.get(unit_id, default_stance_id))
+	if not stance_defs.has(start_stance_id):
+		start_stance_id = default_stance_id
+	if not stance_defs.has(start_stance_id) and not stance_defs.is_empty():
+		start_stance_id = str(stance_defs.keys()[0])
+	var active_stance := start_stance_id
 	var active_def: Dictionary = stance_defs.get(active_stance, {})
 	var ready_time := 0.0
 	var turn_open := true
@@ -280,6 +288,13 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 			stop_reason = "hold"
 			break
 
+	var executed_end_stance := start_stance_id
+	if reachable_index > 0 and reachable_index <= entries.size():
+		var reached_entry: Dictionary = entries[reachable_index - 1]
+		if bool(reached_entry.get("switch_executable", false)):
+			executed_end_stance = str(reached_entry.get("stance_id", executed_end_stance))
+		else:
+			executed_end_stance = str(reached_entry.get("incoming_stance_id", executed_end_stance))
 	var reachable_cell: Vector2i = route[reachable_index]
 	return {
 		"unit_id": unit_id,
@@ -292,6 +307,8 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 		"final_cell": reachable_cell,
 		"exceeds_turn": ready_time > seconds_limit + TIME_EPSILON,
 		"stop_reason": stop_reason,
+		"start_stance_id": start_stance_id,
+		"end_stance_id": executed_end_stance,
 	}
 
 
@@ -359,15 +376,48 @@ func complete_execution() -> bool:
 	return true
 
 
-## 玩家确认后开启下一回合计划阶段并清空上一回合计划数据。
+## 玩家确认后开启下一回合计划阶段。
+## 已在本回合完成的计划清空；因时间限制尚未走完的路线、路点、姿态命令和
+## 结束姿态保留到下一回合，单位从本回合结束格继续执行。
 func finish_turn() -> void:
 	turn_number += 1
 	phase = Phase.PLAN
+	for unit_id in commands.keys():
+		var id := str(unit_id)
+		var keep_plan := false
+		var remaining_waypoints: Array = []
+		var remaining_stances: Dictionary = {}
+		var next_active_stance := default_stance_id
+		if routes.has(id) and timelines.has(id):
+			var route: Array = routes[id]
+			var timeline: Dictionary = timelines[id]
+			var reachable_index := clampi(int(timeline.get("reachable_index", 0)), 0, route.size() - 1)
+			var stop_reason := str(timeline.get("stop_reason", "path_end"))
+			if stop_reason != "hold" and reachable_index < route.size() - 1:
+				var executed_cells: Dictionary = {}
+				for i in range(reachable_index + 1):
+					executed_cells[route[i]] = true
+				var planned_waypoints: Array = waypoints.get(id, [])
+				for waypoint in planned_waypoints:
+					var goal: Vector2i = waypoint
+					if not executed_cells.has(goal):
+						remaining_waypoints.append(goal)
+				if not remaining_waypoints.is_empty():
+					keep_plan = true
+				if keep_plan:
+					var planned_stances: Dictionary = stance_commands.get(id, {})
+					for cell in planned_stances:
+						if not executed_cells.has(cell):
+							remaining_stances[cell] = planned_stances[cell]
+					next_active_stance = str(timeline.get("end_stance_id", active_stances.get(id, default_stance_id)))
+		if keep_plan:
+			waypoints[id] = remaining_waypoints
+			stance_commands[id] = remaining_stances
+			active_stances[id] = next_active_stance
+		else:
+			commands[id] = "hold"
+			waypoints[id] = []
+			stance_commands[id] = {}
+			active_stances[id] = default_stance_id
 	routes.clear()
 	timelines.clear()
-	for unit_id in commands.keys():
-		commands[unit_id] = "hold"
-	for unit_id in waypoints.keys():
-		waypoints[unit_id] = []
-	for unit_id in stance_commands.keys():
-		stance_commands[unit_id] = {}
