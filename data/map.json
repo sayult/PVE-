@@ -4,6 +4,11 @@
     "highland": ["N3", "O3", "N4", "O4", "P4"],
     "buildings": ["H7", "J7", "L7", "I9", "M9"]
   },
+  "terrain_rules": {
+    "open": {"name": "开阔地面", "move_multiplier": 1.0, "vehicle_allowed": true},
+    "forest": {"name": "密林", "move_multiplier": 1.8, "vehicle_allowed": false},
+    "road": {"name": "道路", "move_multiplier": 0.5, "vehicle_allowed": true}
+  },
   "building_footprints": {
     "H7": {"shape": "h_block", "size_m": [104.0, 62.0], "wing_m": 20.0},
     "J7": {"shape": "l_block", "size_m": [108.0, 72.0], "wing_m": 24.0},

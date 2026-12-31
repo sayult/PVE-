@@ -62,6 +62,7 @@ var _cell_radius_px := 0.0
 var _terrain_texture: ImageTexture
 var _field_patches: Array = []
 var _field_hedges: Array = []
+var _terrain_map: TerrainMap
 
 
 func _ready() -> void:
@@ -89,7 +90,7 @@ func _add_unit_overlay() -> void:
 
 	_overlay = UnitOverlay.new()
 	_overlay.name = "UnitOverlay"
-	_overlay.configure(_grid, units, placements)
+	_overlay.configure(_grid, units, placements, _terrain_map)
 	add_child(_overlay)
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -125,6 +126,7 @@ func _load_map() -> void:
 	_terrain_cells.clear()
 	_buildings.clear()
 	_roads.clear()
+	_terrain_map = TerrainMap.new(_grid.columns, _grid.rows)
 	if not FileAccess.file_exists(MAP_DATA_PATH):
 		push_error("无法读取地图数据：%s" % MAP_DATA_PATH)
 		return
@@ -132,6 +134,8 @@ func _load_map() -> void:
 	if typeof(data) != TYPE_DICTIONARY:
 		push_error("地图数据格式错误：%s" % MAP_DATA_PATH)
 		return
+
+	_terrain_map.load_map_data(data)
 
 	var terrain_data = data.get("terrain", {})
 	if typeof(terrain_data) == TYPE_DICTIONARY:

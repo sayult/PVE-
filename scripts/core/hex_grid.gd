@@ -96,25 +96,36 @@ func world_to_cell(world: Vector2) -> Vector2i:
 	return Vector2i(cell_col, cell_row)
 
 
-## 两格之间的最短路径（包含起点与终点）。当前使用 A*，每移动一格代价相同。
-func shortest_path(start: Vector2i, goal: Vector2i) -> Array[Vector2i]:
+## 两格之间的最短路径（包含起点与终点）。
+## 传入 TerrainMap 时按进入格子的地形通过代价加权；is_vehicle=true 时跳过载具禁入格。
+## 不传地形时保持旧的每格代价相同行为。
+func shortest_path(
+	start: Vector2i,
+	goal: Vector2i,
+	terrain_map: TerrainMap = null,
+	is_vehicle: bool = false
+) -> Array[Vector2i]:
 	if not in_bounds(start) or not in_bounds(goal):
 		return []
 	if start == goal:
 		return [start]
 
+	var min_step_cost := 1.0
+	if terrain_map != null:
+		min_step_cost = maxf(terrain_map.minimum_move_multiplier(), 0.0)
+
 	var open: Array[Vector2i] = [start]
 	var came_from: Dictionary = {}
-	var g_score: Dictionary = {start: 0}
-	var f_score: Dictionary = {start: distance(start, goal)}
+	var g_score: Dictionary = {start: 0.0}
+	var f_score: Dictionary = {start: float(distance(start, goal)) * min_step_cost}
 
 	while not open.is_empty():
 		var best_index := 0
 		var best_cell := open[0]
 		for i in range(1, open.size()):
 			var candidate := open[i]
-			var candidate_f := int(f_score.get(candidate, 2147483647))
-			var best_f := int(f_score.get(best_cell, 2147483647))
+			var candidate_f := float(f_score.get(candidate, 1e20))
+			var best_f := float(f_score.get(best_cell, 1e20))
 			if candidate_f < best_f:
 				best_index = i
 				best_cell = candidate
@@ -136,13 +147,18 @@ func shortest_path(start: Vector2i, goal: Vector2i) -> Array[Vector2i]:
 			path.reverse()
 			return path
 
-		var current_g := int(g_score.get(best_cell, 0))
+		var current_g := float(g_score.get(best_cell, 0.0))
 		for next_cell in neighbors(best_cell):
-			var tentative_g := current_g + 1
-			if not g_score.has(next_cell) or tentative_g < int(g_score[next_cell]):
+			if terrain_map != null and not terrain_map.is_passable(next_cell, is_vehicle):
+				continue
+			var step_cost := 1.0
+			if terrain_map != null:
+				step_cost = terrain_map.move_multiplier(next_cell)
+			var tentative_g := current_g + step_cost
+			if not g_score.has(next_cell) or tentative_g < float(g_score[next_cell]) - 0.000001:
 				came_from[next_cell] = best_cell
 				g_score[next_cell] = tentative_g
-				f_score[next_cell] = tentative_g + distance(next_cell, goal)
+				f_score[next_cell] = tentative_g + float(distance(next_cell, goal)) * min_step_cost
 				if not open.has(next_cell):
 					open.append(next_cell)
 	return []

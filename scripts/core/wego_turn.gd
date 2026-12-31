@@ -28,13 +28,17 @@ var default_stance_id := "tactical_move"
 var stance_commands: Dictionary = {}
 ## 锁定执行时按单位保存姿态时间轴。
 var timelines: Dictionary = {}
+## 地图地形/通过代价；为空时全部按开阔地面 1.0 处理。
+var terrain_map: TerrainMap
 
 
 func initialize(
 	units: Array[UnitState],
 	p_stance_definitions: Dictionary = {},
-	p_default_stance_id: String = ""
+	p_default_stance_id: String = "",
+	p_terrain_map: TerrainMap = null
 ) -> void:
+	terrain_map = p_terrain_map
 	commands.clear()
 	waypoints.clear()
 	routes.clear()
@@ -182,8 +186,8 @@ func prune_stance_commands(unit_id: String, route: Array) -> void:
 
 ## 计算步兵完整姿态时间轴；单位所在起始格不计入时间。
 ## entries 只包含路线进入的格（c1…cn）。每格：
-##   move_seconds   = 从上一格移动到本格，按进入前的姿态计时；
-##   switch_seconds = 到达本格后切换姿态/整备的耗时；
+##   move_seconds   = 从上一格移动到本格，按进入前姿态计时，再乘目标格地形耗时倍率；
+##   switch_seconds = 到达本格后切换姿态/整备的耗时（不受地形倍率影响）；
 ##   arrival_seconds = 到达本格累计；departure_seconds = 切换后的离开累计。
 ## move_executable 标记本格可在本回合内到达；switch_executable 标记本格切换也能完成。
 func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float = TURN_SECONDS) -> Dictionary:
@@ -210,8 +214,10 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 		var incoming_def := active_def
 		var incoming_name := str(incoming_def.get("name", incoming_stance))
 		var incoming_rate := maxf(float(incoming_def.get("minutes_per_cell", 0.0)), 0.0)
-		var move_seconds := incoming_rate * 60.0
 		var cell: Vector2i = route[i]
+		var terrain := terrain_at(cell)
+		var terrain_multiplier := maxf(float(terrain.get("move_multiplier", 1.0)), 0.0)
+		var move_seconds := incoming_rate * 60.0 * terrain_multiplier
 		var arrival_seconds := ready_time + move_seconds
 
 		var commanded := stance_command_at(unit_id, cell)
@@ -240,6 +246,9 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 			"allows_movement": allows_after,
 			"stance_changed": stance_changed,
 			"switch_minutes": switch_seconds / 60.0,
+			"terrain_id": str(terrain.get("id", "open")),
+			"terrain_name": str(terrain.get("name", "开阔地面")),
+			"terrain_multiplier": terrain_multiplier,
 			"move_seconds": move_seconds,
 			"switch_seconds": switch_seconds,
 			"cell_seconds": move_seconds + switch_seconds,
@@ -286,6 +295,17 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 	}
 
 
+func terrain_at(cell: Vector2i) -> Dictionary:
+	if terrain_map != null:
+		return terrain_map.terrain_for(cell)
+	return {"id": "open", "name": "开阔地面", "move_multiplier": 1.0, "vehicle_allowed": true}
+
+
+## 当前地图模型中，装甲兵种视为载具单位；密林禁止载具进入。
+func is_vehicle_unit(unit_id: String) -> bool:
+	return str(unit_categories.get(unit_id, "")) == "armor"
+
+
 ## 按单位与导航点计算完整最短路径。返回的路径包含起点与终点。
 func build_routes(grid: HexGrid, start_cells: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
@@ -298,13 +318,14 @@ func build_routes(grid: HexGrid, start_cells: Dictionary) -> Dictionary:
 			continue
 		var route: Array = [start_cells[id]]
 		var current: Vector2i = start_cells[id]
+		var is_vehicle := is_vehicle_unit(id)
 		for waypoint in plans:
 			var goal: Vector2i = waypoint
 			if goal == current:
 				continue
-			var leg := grid.shortest_path(current, goal)
+			var leg := grid.shortest_path(current, goal, terrain_map, is_vehicle)
 			if leg.is_empty():
-				continue
+				break
 			for i in range(1, leg.size()):
 				route.append(leg[i])
 			current = goal
