@@ -1,11 +1,14 @@
 extends Control
 ## 地图层：18×14 尖顶六角格网格、地形、道路。
-## 单位标注与悬停详情由 UnitOverlay 处理。
+## 单位标注、悬停详情与点选面板由 UnitOverlay 处理。
 
 const GRID_CONFIG_PATH := "res://data/grid.json"
 const MAP_DATA_PATH := "res://data/map.json"
 ## 仅用于 UI 测试的临时放置；单位位置不属于状态生存层。
-const DEMO_UNIT_CELL_KEY := "J10"
+const DEMO_UNIT_CELL_KEYS := {
+	"armor_blank_01": "J10",
+	"infantry_blank_01": "K9",
+}
 const FALLBACK_COLUMNS := 18
 const FALLBACK_ROWS := 14
 const FALLBACK_ACROSS_FLATS_M := 250.0
@@ -65,10 +68,12 @@ func _ready() -> void:
 func _add_unit_overlay() -> void:
 	var units := UnitRegistry.all_units()
 	var placements: Dictionary = {}
-	if not units.is_empty():
-		var cell := _parse_cell(DEMO_UNIT_CELL_KEY)
+	for unit in units:
+		if not DEMO_UNIT_CELL_KEYS.has(unit.id):
+			continue
+		var cell := _parse_cell(str(DEMO_UNIT_CELL_KEYS[unit.id]))
 		if _in_bounds(cell):
-			placements[units[0].id] = cell
+			placements[unit.id] = cell
 
 	_overlay = UnitOverlay.new()
 	_overlay.name = "UnitOverlay"

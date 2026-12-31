@@ -8,8 +8,121 @@
       "affiliation": "未指定",
       "command_parent_id": "",
       "suppression": 0.0,
-      "battlefield_signature": 0.0,
-      "in_vehicle": false
+      "battlefield_signature": 45.0,
+      "in_vehicle": false,
+      "vehicle_id": "",
+      "weapons": [
+        {
+          "id": "gun_125",
+          "name": "125 mm 滑膛炮",
+          "range_power": {
+            "close": [36.0, 18.0],
+            "mid": [30.0, 15.0],
+            "far": [22.0, 10.0]
+          },
+          "exposure_mult": 1.15,
+          "firing_signature": 48.0,
+          "requires_deploy": false,
+          "ammo": 38,
+          "scaling": "crew_threshold",
+          "min_crew": 3,
+          "module_bias": ["turret", "ammo", "engine"]
+        },
+        {
+          "id": "coax_mg_762",
+          "name": "7.62 mm 并列机枪",
+          "range_power": {
+            "close": [7.0, 10.0],
+            "mid": [4.0, 7.0],
+            "far": [2.0, 4.0]
+          },
+          "exposure_mult": 1.25,
+          "firing_signature": 6.0,
+          "requires_deploy": false,
+          "ammo": "Normal",
+          "scaling": "crew_threshold",
+          "min_crew": 1,
+          "module_bias": ["optics", "crew"]
+        },
+        {
+          "id": "hmg_127",
+          "name": "12.7 mm 高射机枪",
+          "range_power": {
+            "close": [14.0, 18.0],
+            "mid": [9.0, 13.0],
+            "far": [5.0, 8.0]
+          },
+          "exposure_mult": 1.30,
+          "firing_signature": 16.0,
+          "requires_deploy": false,
+          "ammo": "Normal",
+          "scaling": "crew_threshold",
+          "min_crew": 2,
+          "module_bias": ["optics", "crew", "mobility"]
+        }
+      ]
+    },
+    {
+      "id": "infantry_blank_01",
+      "name": "空白步兵单位",
+      "category": "infantry",
+      "personnel": 12,
+      "affiliation": "未指定",
+      "command_parent_id": "",
+      "suppression": 0.0,
+      "battlefield_signature": 22.0,
+      "in_vehicle": false,
+      "vehicle_id": "armor_blank_01",
+      "weapons": [
+        {
+          "id": "rifle_545",
+          "name": "5.45 mm 突击步枪",
+          "range_power": {
+            "close": [5.0, 8.0],
+            "mid": [3.0, 5.0],
+            "far": [1.0, 2.0]
+          },
+          "exposure_mult": 1.20,
+          "firing_signature": 4.0,
+          "requires_deploy": false,
+          "ammo": "Normal",
+          "scaling": "linear",
+          "min_crew": 1,
+          "module_bias": ["crew"]
+        },
+        {
+          "id": "gpmg_762",
+          "name": "7.62 mm 通用机枪",
+          "range_power": {
+            "close": [11.0, 15.0],
+            "mid": [8.0, 12.0],
+            "far": [4.0, 8.0]
+          },
+          "exposure_mult": 1.25,
+          "firing_signature": 12.0,
+          "requires_deploy": true,
+          "ammo": "Normal",
+          "scaling": "crew_threshold",
+          "min_crew": 2,
+          "module_bias": ["crew", "optics", "mobility"]
+        },
+        {
+          "id": "rpg_85",
+          "name": "85 mm 反坦克火箭筒",
+          "range_power": {
+            "close": [30.0, 14.0],
+            "mid": [24.0, 11.0],
+            "far": [13.0, 6.0]
+          },
+          "exposure_mult": 1.10,
+          "firing_signature": 22.0,
+          "requires_deploy": false,
+          "ammo": 4,
+          "scaling": "crew_threshold",
+          "min_crew": 2,
+          "module_bias": ["engine", "mobility", "turret"]
+        }
+      ]
     }
   ]
 }
