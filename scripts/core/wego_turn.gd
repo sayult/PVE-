@@ -1,9 +1,9 @@
 class_name WegoTurn
 extends RefCounted
-## 大回合状态：计划阶段与执行阶段、单位命令、导航点、步兵姿态、执行路径与姿态时间轴。
-## 一个回合代表 6 分钟（360 秒）；实际执行动画的加速比由显示层决定。
+## 大回合状态：计划阶段、执行阶段、执行结束等待确认、下一回合。
+## 步兵时间轴不计算单位所在起始格；时间由进入路径格的动作和该格姿态切换组成。
 
-enum Phase { PLAN, EXECUTE }
+enum Phase { PLAN, EXECUTE, AFTER_ACTION }
 
 const TURN_SECONDS := 360.0
 const TIME_EPSILON := 0.0001
@@ -24,7 +24,7 @@ var routes: Dictionary = {}
 var unit_categories: Dictionary = {}
 var stance_defs: Dictionary = {}
 var default_stance_id := "tactical_move"
-## unit_id -> {Vector2i: stance_id}，仅步兵使用。
+## unit_id -> {Vector2i: stance_id}，仅步兵使用；起始格不参与姿态计时。
 var stance_commands: Dictionary = {}
 ## 锁定执行时按单位保存姿态时间轴。
 var timelines: Dictionary = {}
@@ -60,6 +60,10 @@ func is_plan_phase() -> bool:
 
 func is_executing() -> bool:
 	return phase == Phase.EXECUTE
+
+
+func is_after_action() -> bool:
+	return phase == Phase.AFTER_ACTION
 
 
 static func has_command(command_id: String) -> bool:
@@ -163,37 +167,53 @@ func remove_stance_command(unit_id: String, cell: Vector2i) -> bool:
 	return true
 
 
-## 路点或命令变化后，清除已经不在路线上的姿态命令。
+## 路点或命令变化后，清除已经不在路线上的姿态命令；起始格不计时，也不保留姿态命令。
 func prune_stance_commands(unit_id: String, route: Array) -> void:
 	if phase != Phase.PLAN or not stance_commands.has(unit_id):
 		return
 	var valid_cells: Dictionary = {}
-	for cell in route:
-		valid_cells[cell] = true
+	for i in range(1, route.size()):
+		valid_cells[route[i]] = true
 	var commands_for_unit: Dictionary = stance_commands[unit_id]
 	for cell in commands_for_unit.keys():
 		if not valid_cells.has(cell):
 			commands_for_unit.erase(cell)
 
 
-## 计算一个步兵单位的完整姿态时间轴；时间单位为秒。
-## 每格条目的 cell_seconds = 本格姿态切换成本 + 从本格出发的移动耗时。
-## 时间超过 turn_seconds 的移动事件不会执行，单位停留在最后可达的格子上。
+## 计算步兵完整姿态时间轴；单位所在起始格不计入时间。
+## entries 只包含路线进入的格（c1…cn）。每格：
+##   move_seconds   = 从上一格移动到本格，按进入前的姿态计时；
+##   switch_seconds = 到达本格后切换姿态/整备的耗时；
+##   arrival_seconds = 到达本格累计；departure_seconds = 切换后的离开累计。
+## move_executable 标记本格可在本回合内到达；switch_executable 标记本格切换也能完成。
 func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float = TURN_SECONDS) -> Dictionary:
-	if route.is_empty() or not supports_stances(unit_id):
+	if route.size() < 2 or not supports_stances(unit_id):
 		return {}
 
 	var entries: Array[Dictionary] = []
-	var exec_entries: Array[Dictionary] = []
 	var active_stance := default_stance_id
 	if not stance_defs.has(active_stance) and not stance_defs.is_empty():
 		active_stance = str(stance_defs.keys()[0])
-	var current_time := 0.0
+	var active_def: Dictionary = stance_defs.get(active_stance, {})
+	var ready_time := 0.0
 	var turn_open := true
 	var stop_reason := "path_end"
+	var reachable_index := 0
+	var executed_seconds := 0.0
 
-	for i in range(route.size()):
+	for i in range(1, route.size()):
+		if not bool(active_def.get("allows_movement", true)):
+			stop_reason = "hold"
+			break
+
+		var incoming_stance := active_stance
+		var incoming_def := active_def
+		var incoming_name := str(incoming_def.get("name", incoming_stance))
+		var incoming_rate := maxf(float(incoming_def.get("minutes_per_cell", 0.0)), 0.0)
+		var move_seconds := incoming_rate * 60.0
 		var cell: Vector2i = route[i]
+		var arrival_seconds := ready_time + move_seconds
+
 		var commanded := stance_command_at(unit_id, cell)
 		var switch_seconds := 0.0
 		var stance_changed := false
@@ -201,73 +221,67 @@ func build_infantry_timeline(unit_id: String, route: Array, seconds_limit: float
 			var next_def: Dictionary = stance_defs[commanded]
 			switch_seconds = maxf(float(next_def.get("switch_minutes", 0.0)), 0.0) * 60.0
 			active_stance = commanded
+			active_def = next_def
 			stance_changed = true
 
-		var active_def: Dictionary = stance_defs.get(active_stance, {})
-		var allows_movement := bool(active_def.get("allows_movement", true))
-		var minutes_per_cell := maxf(float(active_def.get("minutes_per_cell", 0.0)), 0.0)
+		var departure_seconds := arrival_seconds + switch_seconds
+		var allows_after := bool(active_def.get("allows_movement", true))
 		var is_final := i == route.size() - 1
-		var move_seconds := 0.0
-		var stops_here := false
-		if not allows_movement:
-			stops_here = true
-			stop_reason = "hold"
-		elif not is_final:
-			move_seconds = minutes_per_cell * 60.0
-		else:
-			stops_here = true
-
-		var arrival_seconds := current_time
-		var departure_seconds := arrival_seconds + switch_seconds + move_seconds
+		var stops_here := is_final or not allows_after
 		var entry := {
 			"index": i,
 			"cell": cell,
+			"incoming_stance_id": incoming_stance,
+			"incoming_stance_name": incoming_name,
+			"incoming_minutes_per_cell": incoming_rate,
 			"stance_id": active_stance,
 			"stance_name": str(active_def.get("name", active_stance)),
-			"minutes_per_cell": minutes_per_cell,
-			"switch_minutes": switch_seconds / 60.0,
-			"allows_movement": allows_movement,
+			"minutes_per_cell": maxf(float(active_def.get("minutes_per_cell", 0.0)), 0.0),
+			"allows_movement": allows_after,
 			"stance_changed": stance_changed,
-			"switch_seconds": switch_seconds,
+			"switch_minutes": switch_seconds / 60.0,
 			"move_seconds": move_seconds,
-			"cell_seconds": switch_seconds + move_seconds,
+			"switch_seconds": switch_seconds,
+			"cell_seconds": move_seconds + switch_seconds,
 			"arrival_seconds": arrival_seconds,
 			"departure_seconds": departure_seconds,
-			"executable": false,
+			"move_executable": false,
+			"switch_executable": false,
 			"stops_here": stops_here,
 			"is_final": is_final,
 		}
-		if turn_open and departure_seconds <= seconds_limit + TIME_EPSILON:
-			entry["executable"] = true
-			exec_entries.append(entry)
+
+		var move_executable := turn_open and arrival_seconds <= seconds_limit + TIME_EPSILON
+		entry["move_executable"] = move_executable
+		if move_executable:
+			reachable_index = i
+			executed_seconds = maxf(executed_seconds, arrival_seconds)
+			var switch_executable := departure_seconds <= seconds_limit + TIME_EPSILON
+			entry["switch_executable"] = switch_executable
+			if switch_executable:
+				executed_seconds = maxf(executed_seconds, departure_seconds)
+			else:
+				turn_open = false
 		else:
 			turn_open = false
+
 		entries.append(entry)
-		current_time = departure_seconds
-		if not allows_movement:
+		ready_time = departure_seconds
+		if not allows_after:
+			stop_reason = "hold"
 			break
 
-	var final_cell: Vector2i = route[0]
-	var executed_seconds := 0.0
-	for entry in exec_entries:
-		var index := int(entry["index"])
-		if float(entry["move_seconds"]) > 0.0 and index + 1 < route.size():
-			var next_cell: Vector2i = route[index + 1]
-			final_cell = next_cell
-		else:
-			var entry_cell: Vector2i = entry["cell"]
-			final_cell = entry_cell
-		executed_seconds = maxf(executed_seconds, float(entry["departure_seconds"]))
-
+	var reachable_cell: Vector2i = route[reachable_index]
 	return {
 		"unit_id": unit_id,
 		"entries": entries,
-		"exec_entries": exec_entries,
-		"planned_seconds": current_time,
+		"planned_seconds": ready_time,
 		"executed_seconds": executed_seconds,
 		"limit_seconds": seconds_limit,
-		"final_cell": final_cell,
-		"exceeds_turn": current_time > seconds_limit + TIME_EPSILON,
+		"reachable_index": reachable_index,
+		"reachable_cell": reachable_cell,
+		"final_cell": reachable_cell,
+		"exceeds_turn": ready_time > seconds_limit + TIME_EPSILON,
 		"stop_reason": stop_reason,
 	}
 
@@ -316,6 +330,15 @@ func lock_plan(grid: HexGrid, start_cells: Dictionary) -> bool:
 	return true
 
 
+## 执行时间轴走到 6 分钟末尾：进入“执行结束、等待确认”状态，不直接跳下一回合。
+func complete_execution() -> bool:
+	if phase != Phase.EXECUTE:
+		return false
+	phase = Phase.AFTER_ACTION
+	return true
+
+
+## 玩家确认后开启下一回合计划阶段并清空上一回合计划数据。
 func finish_turn() -> void:
 	turn_number += 1
 	phase = Phase.PLAN
