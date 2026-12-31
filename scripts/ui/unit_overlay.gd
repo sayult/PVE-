@@ -66,8 +66,20 @@ const MODAL_BUTTON_HEIGHT := 32.0
 const MODAL_BUTTON_WIDTH := 124.0
 const MODAL_CANCEL_WIDTH := 112.0
 
-## 一个回合 = 6 分钟；执行动画压缩为 6 秒（60 倍速演示）。
-const EXECUTION_ANIMATION_SECONDS := 6.0
+## 执行阶段：360 秒模拟时间按 60 倍速播放（真实 6 秒）。
+const EXECUTION_TIME_SCALE := 60.0
+const STANCE_PANEL_WIDTH := 560.0
+const STANCE_PALETTE_TOP := 50.0
+const STANCE_ROW_HEIGHT := 28.0
+const STANCE_ROW_GAP := 6.0
+const STANCE_COLUMNS := 3
+const MODE_BUTTON_WIDTH := 54.0
+const MODE_BUTTON_HEIGHT := 24.0
+const TIME_BAR_WIDTH := 560.0
+const TIME_BAR_HEIGHT := 72.0
+const TIME_BUTTON_HEIGHT := 24.0
+const PATH_LABEL_OFFSET := Vector2(0.0, 24.0)
+const PATH_LABEL_HEIGHT := 14.0
 
 var _grid: HexGrid
 var _units: Array[UnitState] = []
@@ -83,10 +95,15 @@ var _support_requests: Dictionary = {}
 var _personnel_scale: Dictionary = {}
 var _turn: WegoTurn
 var _preview_routes: Dictionary = {}
+var _preview_timelines: Dictionary = {}
 var _selected_waypoint_unit_id := ""
 var _selected_waypoint_index := -1
 var _lock_dialog_open := false
 var _execution_elapsed := 0.0
+var _execution_paused := false
+var _edit_mode := "route"
+var _stance_brush := ""
+var _hovered_path_cell: Vector2i = HexGrid.INVALID_CELL
 
 var _font_ui: Font
 var _font_bold: Font
@@ -105,6 +122,8 @@ var _chip_green_style: StyleBoxFlat
 var _chip_amber_style: StyleBoxFlat
 var _bar_bg_style: StyleBoxFlat
 var _bar_fill_style: StyleBoxFlat
+var _path_label_style: StyleBoxFlat
+var _path_label_over_style: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -142,6 +161,8 @@ func _ready() -> void:
 	_chip_amber_style = _make_style(Color(0.88, 0.67, 0.31, 0.13), Color(0.88, 0.67, 0.31, 0.36), 4, 1)
 	_bar_bg_style = _make_style(Color(0.10, 0.15, 0.19, 0.95), Color(1.0, 1.0, 1.0, 0.06), 5, 1)
 	_bar_fill_style = _make_style(PERSONNEL_FILL, PERSONNEL_FILL, 5, 0)
+	_path_label_style = _make_style(Color(0.025, 0.055, 0.07, 0.94), Color(0.56, 0.75, 0.53, 0.55), 4, 1)
+	_path_label_over_style = _make_style(Color(0.08, 0.045, 0.04, 0.92), Color(0.85, 0.42, 0.37, 0.55), 4, 1)
 
 
 ## 配置要显示的单位，以及临时演示用的格位放置表。
@@ -155,9 +176,10 @@ func configure(grid: HexGrid, units: Array[UnitState], placements: Dictionary) -
 		_personnel_scale[unit.id] = maxf(float(unit.personnel), 1.0)
 	_placements = placements.duplicate()
 	_turn = WegoTurn.new()
-	_turn.initialize(_units)
+	_turn.initialize(_units, UnitRegistry.stance_definitions(), UnitRegistry.default_stance_id())
 	_support_requests.clear()
 	_preview_routes.clear()
+	_preview_timelines.clear()
 	_selected_unit_id = ""
 	_hovered_id = ""
 	_hovered_button_id = ""
@@ -165,6 +187,10 @@ func configure(grid: HexGrid, units: Array[UnitState], placements: Dictionary) -
 	_selected_waypoint_index = -1
 	_lock_dialog_open = false
 	_execution_elapsed = 0.0
+	_execution_paused = false
+	_edit_mode = "route"
+	_stance_brush = UnitRegistry.default_stance_id()
+	_hovered_path_cell = HexGrid.INVALID_CELL
 	_mouse_pos = Vector2(-1.0, -1.0)
 	set_process(false)
 	_refresh_preview_routes()
@@ -184,8 +210,10 @@ func _process(delta: float) -> void:
 	if _turn == null or not _turn.is_executing():
 		set_process(false)
 		return
-	_execution_elapsed += delta
-	if _execution_elapsed >= EXECUTION_ANIMATION_SECONDS:
+	if _execution_paused:
+		return
+	_execution_elapsed = minf(_execution_elapsed + delta * EXECUTION_TIME_SCALE, _turn.turn_seconds)
+	if _execution_elapsed >= _turn.turn_seconds - WegoTurn.TIME_EPSILON:
 		_finish_execution()
 	else:
 		queue_redraw()
@@ -273,6 +301,13 @@ func _handle_left_click(position: Vector2) -> void:
 			_open_lock_dialog()
 		return
 
+	var top_panel := _top_right_panel_rect()
+	if top_panel.size.x > 0.0 and top_panel.has_point(position):
+		var top_button := _button_at(position)
+		if not top_button.is_empty():
+			_activate_button(top_button)
+		return
+
 	var unit := _selected_unit()
 	if unit != null and _panel_rect(unit).has_point(position):
 		var panel_button := _button_at(position)
@@ -285,6 +320,8 @@ func _handle_left_click(position: Vector2) -> void:
 		_selected_unit_id = ""
 		_selected_waypoint_unit_id = ""
 		_selected_waypoint_index = -1
+		_edit_mode = "route"
+		_hovered_path_cell = HexGrid.INVALID_CELL
 		_hovered_id = ""
 		_hovered_button_id = ""
 		_refresh_pointer_state()
@@ -294,6 +331,8 @@ func _handle_left_click(position: Vector2) -> void:
 	_selected_unit_id = hit
 	_selected_waypoint_unit_id = ""
 	_selected_waypoint_index = -1
+	_edit_mode = "route"
+	_hovered_path_cell = HexGrid.INVALID_CELL
 	_hovered_id = ""
 	_hovered_button_id = ""
 	_refresh_pointer_state()
@@ -308,10 +347,26 @@ func _handle_right_click(position: Vector2) -> void:
 	var unit := _selected_unit()
 	if unit == null:
 		return
-	if _hud_rect().has_point(position) or _panel_rect(unit).has_point(position):
+	if _hud_rect().has_point(position) or _panel_rect(unit).has_point(position) or _top_right_panel_rect().has_point(position):
 		return
 	var cell := _cell_at(position)
 	if cell == HexGrid.INVALID_CELL:
+		return
+
+	if _edit_mode == "stance" and _turn.supports_stances(unit.id):
+		if _stance_brush.is_empty() or not UnitRegistry.stance_definitions().has(_stance_brush):
+			return
+		var route: Array = _preview_routes.get(unit.id, [])
+		if not route.has(cell):
+			return
+		var existing := _turn.stance_command_at(unit.id, cell)
+		if existing == _stance_brush:
+			_turn.remove_stance_command(unit.id, cell)
+		else:
+			_turn.set_stance_command(unit.id, cell, _stance_brush)
+		_refresh_preview_routes()
+		_refresh_pointer_state()
+		queue_redraw()
 		return
 
 	var waypoints: Array = _turn.waypoints_for(unit.id)
@@ -351,6 +406,7 @@ func _open_lock_dialog() -> void:
 	_lock_dialog_open = true
 	_hovered_id = ""
 	_hovered_button_id = ""
+	_hovered_path_cell = HexGrid.INVALID_CELL
 	_refresh_pointer_state()
 	queue_redraw()
 
@@ -374,26 +430,51 @@ func _confirm_lock() -> void:
 	_selected_waypoint_unit_id = ""
 	_selected_waypoint_index = -1
 	_preview_routes.clear()
+	_preview_timelines.clear()
 	_execution_elapsed = 0.0
+	_execution_paused = false
+	_edit_mode = "route"
 	_hovered_id = ""
 	_hovered_button_id = ""
+	_hovered_path_cell = HexGrid.INVALID_CELL
 	set_process(true)
 	_refresh_pointer_state()
 	queue_redraw()
+
+
+func _final_cell_for(unit_id: String) -> Vector2i:
+	if _turn != null and _turn.timelines.has(unit_id):
+		var timeline: Dictionary = _turn.timelines[unit_id]
+		if timeline.has("final_cell"):
+			var timeline_cell: Vector2i = timeline["final_cell"]
+			return timeline_cell
+	var route: Array = _turn.routes.get(unit_id, []) if _turn != null else []
+	if not route.is_empty():
+		var route_cell: Vector2i = route[route.size() - 1]
+		return route_cell
+	if _placements.has(unit_id):
+		var current_cell: Vector2i = _placements[unit_id]
+		return current_cell
+	return HexGrid.INVALID_CELL
 
 
 func _finish_execution() -> void:
 	if _turn == null or not _turn.is_executing():
 		return
 	for unit_id in _turn.routes:
-		var route: Array = _turn.routes[unit_id]
-		if not route.is_empty():
-			_placements[str(unit_id)] = route[route.size() - 1]
+		var id := str(unit_id)
+		var final_cell := _final_cell_for(id)
+		if final_cell != HexGrid.INVALID_CELL:
+			_placements[id] = final_cell
 	_turn.finish_turn()
 	_execution_elapsed = 0.0
+	_execution_paused = false
 	_support_requests.clear()
 	_selected_waypoint_unit_id = ""
 	_selected_waypoint_index = -1
+	_edit_mode = "route"
+	_stance_brush = UnitRegistry.default_stance_id()
+	_hovered_path_cell = HexGrid.INVALID_CELL
 	set_process(false)
 	_refresh_preview_routes()
 	_refresh_pointer_state()
@@ -402,13 +483,22 @@ func _finish_execution() -> void:
 
 func _refresh_preview_routes() -> void:
 	_preview_routes = {}
+	_preview_timelines = {}
 	if _turn != null and _grid != null and _turn.is_plan_phase():
 		_preview_routes = _turn.preview_routes(_grid, _placements)
+		for unit in _units:
+			if not _turn.supports_stances(unit.id):
+				continue
+			var route: Array = _preview_routes.get(unit.id, [])
+			_turn.prune_stance_commands(unit.id, route)
+			if not route.is_empty():
+				_preview_timelines[unit.id] = _turn.build_infantry_timeline(unit.id, route)
 
 
 func _refresh_pointer_state() -> void:
 	var new_hovered_unit := ""
 	var new_hovered_button := ""
+	var new_hovered_path_cell := HexGrid.INVALID_CELL
 	if _lock_dialog_open:
 		new_hovered_button = _button_at(_mouse_pos)
 	else:
@@ -416,10 +506,22 @@ func _refresh_pointer_state() -> void:
 		var unit := _selected_unit()
 		if not over_ui and unit != null:
 			over_ui = _panel_rect(unit).has_point(_mouse_pos)
+		if not over_ui:
+			var top_panel := _top_right_panel_rect()
+			if top_panel.size.x > 0.0 and top_panel.has_point(_mouse_pos):
+				over_ui = true
 		if over_ui:
 			new_hovered_button = _button_at(_mouse_pos)
 		else:
 			new_hovered_unit = _unit_at(_mouse_pos)
+			if new_hovered_unit.is_empty() and _turn != null and _turn.is_plan_phase():
+				unit = _selected_unit()
+				if unit != null and _turn.supports_stances(unit.id):
+					var candidate_cell := _cell_at(_mouse_pos)
+					if candidate_cell != HexGrid.INVALID_CELL:
+						var timeline := _selected_timeline()
+						if not _timeline_entry_for_cell(timeline, candidate_cell).is_empty():
+							new_hovered_path_cell = candidate_cell
 
 	var changed := false
 	if new_hovered_unit != _hovered_id:
@@ -427,6 +529,9 @@ func _refresh_pointer_state() -> void:
 		changed = true
 	if new_hovered_button != _hovered_button_id:
 		_hovered_button_id = new_hovered_button
+		changed = true
+	if new_hovered_path_cell != _hovered_path_cell:
+		_hovered_path_cell = new_hovered_path_cell
 		changed = true
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if (not _hovered_id.is_empty() or not _hovered_button_id.is_empty()) else Control.CURSOR_ARROW
 	if changed:
@@ -443,6 +548,43 @@ func _activate_button(button_id: String) -> void:
 	if button_id == "cancel_lock":
 		_close_lock_dialog()
 		return
+	if button_id.begins_with("mode:"):
+		if _turn == null or not _turn.is_plan_phase():
+			return
+		var mode_unit := _selected_unit()
+		if mode_unit == null or not _turn.supports_stances(mode_unit.id):
+			return
+		_edit_mode = button_id.substr(5)
+		_hovered_path_cell = HexGrid.INVALID_CELL
+		_refresh_pointer_state()
+		queue_redraw()
+		return
+	if button_id.begins_with("stance:"):
+		if _turn == null or not _turn.is_plan_phase():
+			return
+		var stance_unit := _selected_unit()
+		if stance_unit == null or not _turn.supports_stances(stance_unit.id):
+			return
+		var stance_id := button_id.substr(7)
+		if not UnitRegistry.stance_definitions().has(stance_id):
+			return
+		_stance_brush = stance_id
+		_edit_mode = "stance"
+		_refresh_pointer_state()
+		queue_redraw()
+		return
+	if button_id == "time_pause":
+		if _turn != null and _turn.is_executing():
+			_execution_paused = not _execution_paused
+			_refresh_pointer_state()
+			queue_redraw()
+		return
+	if button_id == "time_back":
+		_seek_execution(-30.0)
+		return
+	if button_id == "time_forward":
+		_seek_execution(30.0)
+		return
 
 	var unit := _selected_unit()
 	if unit == null:
@@ -451,6 +593,8 @@ func _activate_button(button_id: String) -> void:
 		_selected_unit_id = ""
 		_selected_waypoint_unit_id = ""
 		_selected_waypoint_index = -1
+		_edit_mode = "route"
+		_hovered_path_cell = HexGrid.INVALID_CELL
 		_hovered_id = ""
 		_hovered_button_id = ""
 		_refresh_pointer_state()
@@ -465,6 +609,7 @@ func _activate_button(button_id: String) -> void:
 			if not WegoTurn.is_movement_command(order_id):
 				_selected_waypoint_unit_id = ""
 				_selected_waypoint_index = -1
+				_edit_mode = "route"
 			_refresh_preview_routes()
 	elif button_id == "mount":
 		if _vehicle_for(unit) != null:
@@ -473,6 +618,17 @@ func _activate_button(button_id: String) -> void:
 		_set_support_request(unit.id, "artillery", not _support_requested(unit.id, "artillery"))
 	elif button_id == "cas":
 		_set_support_request(unit.id, "cas", not _support_requested(unit.id, "cas"))
+	_refresh_pointer_state()
+	queue_redraw()
+
+
+func _seek_execution(delta_seconds: float) -> void:
+	if _turn == null or not _turn.is_executing():
+		return
+	_execution_elapsed = clampf(_execution_elapsed + delta_seconds, 0.0, _turn.turn_seconds)
+	if _execution_elapsed >= _turn.turn_seconds - WegoTurn.TIME_EPSILON:
+		_finish_execution()
+		return
 	_refresh_pointer_state()
 	queue_redraw()
 
@@ -489,6 +645,15 @@ func _button_at(position: Vector2) -> String:
 	if _hud_rect().has_point(position):
 		if _turn != null and _turn.is_plan_phase() and _hud_lock_rect().has_point(position):
 			return "lock"
+		return ""
+
+	var top_panel := _top_right_panel_rect()
+	if top_panel.size.x > 0.0 and top_panel.has_point(position):
+		var top_buttons := _top_right_button_rects()
+		for button_id in top_buttons:
+			var top_rect: Rect2 = top_buttons[button_id]
+			if top_rect.has_point(position):
+				return str(button_id)
 		return ""
 
 	var unit := _selected_unit()
@@ -567,7 +732,9 @@ func _unit_at(position: Vector2) -> String:
 # ---------------------------------------------------------------------------
 
 func _execution_progress() -> float:
-	return clampf(_execution_elapsed / maxf(EXECUTION_ANIMATION_SECONDS, 0.001), 0.0, 1.0)
+	if _turn == null:
+		return 0.0
+	return clampf(_execution_elapsed / maxf(_turn.turn_seconds, 0.001), 0.0, 1.0)
 
 
 func _animated_route_world_center(route: Array, progress: float) -> Vector2:
@@ -585,8 +752,49 @@ func _animated_route_world_center(route: Array, progress: float) -> Vector2:
 	return _grid.cell_center_m(from_cell.x, from_cell.y).lerp(_grid.cell_center_m(to_cell.x, to_cell.y), t)
 
 
+## 步兵在执行阶段的连续位置：按姿态时间轴在格心之间插值，姿态切换时原地停留。
+func _infantry_world_center(unit_id: String, timeline: Dictionary) -> Vector2:
+	var route: Array = _turn.routes.get(unit_id, [])
+	if route.is_empty():
+		return Vector2.ZERO
+	var final_cell: Vector2i = timeline.get("final_cell", route[0])
+	var exec_entries: Array = timeline.get("exec_entries", [])
+	for i in range(exec_entries.size()):
+		var entry: Dictionary = exec_entries[i]
+		var arrival := float(entry["arrival_seconds"])
+		var switch_seconds := float(entry["switch_seconds"])
+		var move_seconds := float(entry["move_seconds"])
+		var departure := float(entry["departure_seconds"])
+		var cell: Vector2i = entry["cell"]
+		var center := _grid.cell_center_m(cell.x, cell.y)
+		if _execution_elapsed < arrival:
+			if i > 0:
+				var previous: Dictionary = exec_entries[i - 1]
+				var previous_index := int(previous["index"])
+				if float(previous["move_seconds"]) > 0.0 and previous_index + 1 < route.size():
+					var arrived_cell: Vector2i = route[previous_index + 1]
+					return _grid.cell_center_m(arrived_cell.x, arrived_cell.y)
+				var previous_cell: Vector2i = previous["cell"]
+				return _grid.cell_center_m(previous_cell.x, previous_cell.y)
+			return center
+		var switch_end := arrival + switch_seconds
+		if _execution_elapsed <= switch_end:
+			return center
+		if move_seconds > 0.0 and _execution_elapsed < departure:
+			var index := int(entry["index"])
+			if index + 1 < route.size():
+				var next_cell: Vector2i = route[index + 1]
+				var t := clampf((_execution_elapsed - switch_end) / move_seconds, 0.0, 1.0)
+				return center.lerp(_grid.cell_center_m(next_cell.x, next_cell.y), t)
+			return center
+	var final_center := _grid.cell_center_m(final_cell.x, final_cell.y)
+	return final_center
+
+
 func _unit_world_center(unit_id: String) -> Vector2:
 	if _turn != null and _turn.is_executing() and _turn.routes.has(unit_id):
+		if _turn.timelines.has(unit_id):
+			return _infantry_world_center(unit_id, _turn.timelines[unit_id])
 		return _animated_route_world_center(_turn.routes[unit_id], _execution_progress())
 	if not _placements.has(unit_id):
 		return Vector2.ZERO
@@ -690,6 +898,99 @@ func _modal_button_rects() -> Dictionary:
 	}
 
 
+func _stance_panel_height() -> float:
+	var count := UnitRegistry.stance_actions().size()
+	var rows := maxi(int(ceil(float(maxi(count, 1)) / float(STANCE_COLUMNS))), 1)
+	var palette_height := float(rows) * STANCE_ROW_HEIGHT + float(rows - 1) * STANCE_ROW_GAP
+	return STANCE_PALETTE_TOP + palette_height + 30.0
+
+
+func _stance_panel_rect() -> Rect2:
+	var width := minf(STANCE_PANEL_WIDTH, maxf(400.0, size.x - 36.0))
+	return Rect2(size.x - width - 18.0, 16.0, width, _stance_panel_height())
+
+
+func _stance_panel_button_rects() -> Dictionary:
+	var rects: Dictionary = {}
+	var panel := _stance_panel_rect()
+	var mode_y := panel.position.y + 8.0
+	var mode2_x := panel.end.x - 14.0 - MODE_BUTTON_WIDTH
+	var mode1_x := mode2_x - 6.0 - MODE_BUTTON_WIDTH
+	rects["mode:route"] = Rect2(mode1_x, mode_y, MODE_BUTTON_WIDTH, MODE_BUTTON_HEIGHT)
+	rects["mode:stance"] = Rect2(mode2_x, mode_y, MODE_BUTTON_WIDTH, MODE_BUTTON_HEIGHT)
+
+	var actions := UnitRegistry.stance_actions()
+	var column_gap := 6.0
+	var grid_width := panel.size.x - 28.0
+	var button_width := (grid_width - column_gap * float(STANCE_COLUMNS - 1)) / float(STANCE_COLUMNS)
+	for i in range(actions.size()):
+		var row := int(floor(float(i) / float(STANCE_COLUMNS)))
+		var column := i % STANCE_COLUMNS
+		var button_x := panel.position.x + 14.0 + float(column) * (button_width + column_gap)
+		var button_y := panel.position.y + STANCE_PALETTE_TOP + float(row) * (STANCE_ROW_HEIGHT + STANCE_ROW_GAP)
+		rects["stance:" + str(actions[i]["id"])] = Rect2(button_x, button_y, button_width, STANCE_ROW_HEIGHT)
+	return rects
+
+
+func _time_bar_rect() -> Rect2:
+	var width := minf(TIME_BAR_WIDTH, maxf(400.0, size.x - 36.0))
+	return Rect2(size.x - width - 18.0, 16.0, width, TIME_BAR_HEIGHT)
+
+
+func _time_bar_button_rects() -> Dictionary:
+	var panel := _time_bar_rect()
+	var gap := 8.0
+	var button_width := (panel.size.x - 28.0 - gap * 2.0) / 3.0
+	var button_y := panel.position.y + 40.0
+	return {
+		"time_pause": Rect2(panel.position.x + 14.0, button_y, button_width, TIME_BUTTON_HEIGHT),
+		"time_back": Rect2(panel.position.x + 14.0 + button_width + gap, button_y, button_width, TIME_BUTTON_HEIGHT),
+		"time_forward": Rect2(panel.position.x + 14.0 + 2.0 * (button_width + gap), button_y, button_width, TIME_BUTTON_HEIGHT),
+	}
+
+
+func _top_right_panel_rect() -> Rect2:
+	if _turn == null:
+		return Rect2()
+	if _turn.is_executing():
+		return _time_bar_rect()
+	var unit := _selected_unit()
+	if _turn.is_plan_phase() and unit != null and _turn.supports_stances(unit.id):
+		return _stance_panel_rect()
+	return Rect2()
+
+
+func _top_right_button_rects() -> Dictionary:
+	if _turn == null:
+		return {}
+	if _turn.is_executing():
+		return _time_bar_button_rects()
+	var unit := _selected_unit()
+	if _turn.is_plan_phase() and unit != null and _turn.supports_stances(unit.id):
+		return _stance_panel_button_rects()
+	return {}
+
+
+func _selected_timeline() -> Dictionary:
+	if _turn == null or not _turn.is_plan_phase():
+		return {}
+	var unit := _selected_unit()
+	if unit == null or not _turn.supports_stances(unit.id):
+		return {}
+	return _preview_timelines.get(unit.id, {})
+
+
+func _timeline_entry_for_cell(timeline: Dictionary, cell: Vector2i) -> Dictionary:
+	if timeline.is_empty():
+		return {}
+	var entries: Array = timeline.get("entries", [])
+	for entry in entries:
+		var entry_cell: Vector2i = entry["cell"]
+		if entry_cell == cell:
+			return entry
+	return {}
+
+
 # ---------------------------------------------------------------------------
 # 绘制
 # ---------------------------------------------------------------------------
@@ -698,6 +999,7 @@ func _draw() -> void:
 	if _grid == null or _pixels_per_meter <= 0.0:
 		return
 	_draw_waypoint_layer()
+	_draw_path_time_labels()
 	for unit in _units:
 		var rect := _marker_rect(unit.id)
 		if rect.size.x <= 0.0:
@@ -711,6 +1013,9 @@ func _draw() -> void:
 	if selected != null:
 		_draw_panel(selected)
 	_draw_turn_hud()
+	_draw_top_right_panel()
+	if _hovered_path_cell != HexGrid.INVALID_CELL and not _lock_dialog_open:
+		_draw_path_cell_tooltip()
 	if _lock_dialog_open:
 		_draw_lock_modal()
 
@@ -784,6 +1089,247 @@ func _draw_waypoint_layer() -> void:
 				str(index + 1), 9 if highlighted else 8,
 				PANEL_TEXT if highlighted else PANEL_MUTED
 			)
+
+
+func _format_minutes(minutes: float) -> String:
+	var text := "%.2f" % minutes
+	if text.ends_with("0"):
+		text = text.left(text.length() - 1)
+		if text.ends_with("0"):
+			text = text.left(text.length() - 1)
+	if text.ends_with("."):
+		text = text.left(text.length() - 1)
+	return text
+
+
+func _time_label_text(entry: Dictionary) -> String:
+	if bool(entry.get("is_final", false)) and bool(entry.get("allows_movement", true)) and float(entry.get("cell_seconds", 0.0)) <= WegoTurn.TIME_EPSILON:
+		return "停"
+	return "%sm" % _format_minutes(float(entry.get("cell_seconds", 0.0)) / 60.0)
+
+
+func _draw_path_time_labels() -> void:
+	if _turn == null or not _turn.is_plan_phase():
+		return
+	var timeline := _selected_timeline()
+	if timeline.is_empty():
+		return
+	var selected := _selected_unit()
+	if selected == null:
+		return
+	var entries: Array = timeline.get("entries", [])
+	for entry in entries:
+		var cell: Vector2i = entry["cell"]
+		var center := _cell_screen(cell) + PATH_LABEL_OFFSET
+		var text := _time_label_text(entry)
+		var text_width := _text_width(text, _font_ui, 8)
+		var label_rect := Rect2(
+			center - Vector2(text_width * 0.5 + 5.0, PATH_LABEL_HEIGHT * 0.5),
+			Vector2(text_width + 10.0, PATH_LABEL_HEIGHT)
+		)
+		var executable := bool(entry.get("executable", false))
+		draw_style_box(_path_label_style if executable else _path_label_over_style, label_rect)
+		var text_color := Color(PANEL_GREEN, 0.95) if executable else Color(PANEL_RED, 0.95)
+		_draw_text_centered(_font_ui, label_rect, text, 8, text_color)
+		if cell == _hovered_path_cell:
+			draw_rect(label_rect.grow(1.5), Color(PANEL_TEXT, 0.45), false, 1.0)
+
+
+func _stance_entry_rate_text(entry: Dictionary) -> String:
+	if not bool(entry.get("allows_movement", true)):
+		return "不移动"
+	return "%s min/格" % _format_minutes(float(entry.get("minutes_per_cell", 0.0)))
+
+
+func _draw_path_cell_tooltip() -> void:
+	if _hovered_path_cell == HexGrid.INVALID_CELL or _lock_dialog_open:
+		return
+	var timeline := _selected_timeline()
+	if timeline.is_empty():
+		return
+	var entry := _timeline_entry_for_cell(timeline, _hovered_path_cell)
+	if entry.is_empty():
+		return
+	var selected := _selected_unit()
+	if selected == null:
+		return
+
+	var width := 286.0
+	var arrival_min := float(entry.get("arrival_seconds", 0.0)) / 60.0
+	var switch_min := float(entry.get("switch_seconds", 0.0)) / 60.0
+	var move_min := float(entry.get("move_seconds", 0.0)) / 60.0
+	var departure_min := float(entry.get("departure_seconds", 0.0)) / 60.0
+	var header := "第 %d 格 · %s（%s）" % [
+		int(entry.get("index", 0)) + 1,
+		str(entry.get("stance_name", "")),
+		_stance_entry_rate_text(entry),
+	]
+	var rows: Array = [
+		["到达累计", "%.2f min" % arrival_min],
+		["本格姿态切换", "+%.2f min" % switch_min],
+		["本格移动", "+%.2f min" % move_min],
+		["离开累计", "%.2f min" % departure_min],
+	]
+
+	var extra := ""
+	if not bool(entry.get("executable", false)):
+		extra = "超出本回合 %s min，本格不执行" % _format_minutes(float(timeline.get("limit_seconds", 360.0)) / 60.0)
+	elif not bool(entry.get("allows_movement", true)):
+		extra = "固守/警戒：在此停止"
+	elif bool(entry.get("is_final", false)):
+		extra = "路径末端：默认停止"
+
+	var height := 96.0 + (15.0 if not extra.is_empty() else 0.0)
+	var anchor := _cell_screen(_hovered_path_cell)
+	var position := Vector2(anchor.x + 26.0, anchor.y - height - 12.0)
+	if position.x + width > size.x - 12.0:
+		position.x = anchor.x - width - 26.0
+	var tooltip_rect := Rect2(position, Vector2(width, height))
+	var top_panel := _top_right_panel_rect()
+	if top_panel.size.x > 0.0 and tooltip_rect.intersects(top_panel.grow(4.0)):
+		position.x = top_panel.position.x - width - 8.0
+		tooltip_rect.position = position
+	if tooltip_rect.intersects(_hud_rect().grow(4.0)):
+		position.y = _hud_rect().end.y + 8.0
+	position.x = clampf(position.x, 12.0, size.x - width - 12.0)
+	position.y = clampf(position.y, 12.0, size.y - height - 12.0)
+	tooltip_rect = Rect2(position, Vector2(width, height))
+
+	draw_style_box(_tooltip_style, tooltip_rect)
+	var left := tooltip_rect.position.x + 12.0
+	_draw_text(_font_bold, Vector2(left, tooltip_rect.position.y + 21.0), header, 11, PANEL_TEXT)
+	draw_line(Vector2(left, tooltip_rect.position.y + 28.0), Vector2(tooltip_rect.end.x - 12.0, tooltip_rect.position.y + 28.0), PANEL_BORDER, 1.0)
+	var row_y := tooltip_rect.position.y + 43.0
+	for row in rows:
+		_draw_text(_font_ui, Vector2(left, row_y), str(row[0]), 10, PANEL_MUTED)
+		_draw_text_right(_font_ui, tooltip_rect.end.x - 12.0, row_y, str(row[1]), 10, PANEL_TEXT)
+		row_y += 15.0
+	if not extra.is_empty():
+		_draw_text(_font_ui, Vector2(left, row_y), extra, 9, PANEL_AMBER)
+
+
+func _stance_describe(definition: Dictionary) -> String:
+	if definition.is_empty():
+		return "当前姿态：未设置"
+	var stance_name := str(definition.get("name", definition.get("id", "")))
+	var minutes_per_cell := float(definition.get("minutes_per_cell", 0.0))
+	var switch_minutes := float(definition.get("switch_minutes", 0.0))
+	if not bool(definition.get("allows_movement", true)):
+		return "当前姿态：%s，变换姿态 %s min" % [stance_name, _format_minutes(switch_minutes)]
+	if switch_minutes > 0.0:
+		return "当前姿态：%s，%s min 整备 + %s min/格" % [
+			stance_name, _format_minutes(switch_minutes), _format_minutes(minutes_per_cell)
+		]
+	return "当前姿态：%s，%s min/格" % [stance_name, _format_minutes(minutes_per_cell)]
+
+
+func _stance_panel_summary(unit: UnitState) -> String:
+	var timeline: Dictionary = _preview_timelines.get(unit.id, {})
+	if timeline.is_empty():
+		if _edit_mode == "stance":
+			return "尚无路径：先切回「路线」绘制导航点。"
+		return "尚无路径：右键添加导航点。"
+	var planned_min := float(timeline.get("planned_seconds", 0.0)) / 60.0
+	var limit_min := float(timeline.get("limit_seconds", 360.0)) / 60.0
+	var final_cell: Vector2i = timeline.get("final_cell", Vector2i.ZERO)
+	var final_key := HexGrid.format_key(final_cell)
+	if bool(timeline.get("exceeds_turn", false)):
+		return "计划 %s min / 本回合 %s min · 超出，最远到 %s" % [
+			_format_minutes(planned_min), _format_minutes(limit_min), final_key
+		]
+	if str(timeline.get("stop_reason", "path_end")) == "hold":
+		return "计划 %s min / 本回合 %s min · 在 %s 固守停止" % [
+			_format_minutes(planned_min), _format_minutes(limit_min), final_key
+		]
+	return "计划 %s min / 本回合 %s min · 在路径末端停止" % [
+		_format_minutes(planned_min), _format_minutes(limit_min)
+	]
+
+
+func _draw_stance_panel() -> void:
+	if _turn == null or not _turn.is_plan_phase():
+		return
+	var unit := _selected_unit()
+	if unit == null or not _turn.supports_stances(unit.id):
+		return
+	var panel := _stance_panel_rect()
+	draw_style_box(_hud_style, panel)
+	var x := panel.position.x
+	var y := panel.position.y
+
+	_draw_text(_font_bold, Vector2(x + 14.0, y + 21.0), "姿态变化", 12, PANEL_TEXT)
+	var brush_definition := UnitRegistry.stance_definition(_stance_brush)
+	if not brush_definition.is_empty():
+		var current_line := _stance_describe(brush_definition)
+		_draw_text(_font_ui, Vector2(x + 14.0, y + 40.0), current_line, 10, PANEL_TEXT)
+	else:
+		_draw_text(_font_ui, Vector2(x + 14.0, y + 40.0), "当前姿态：未设置", 10, PANEL_MUTED)
+
+	var rects := _stance_panel_button_rects()
+	var route_mode_rect: Rect2 = rects["mode:route"]
+	var stance_mode_rect: Rect2 = rects["mode:stance"]
+	_draw_button(route_mode_rect, "路线", _edit_mode == "route", _hovered_button_id == "mode:route", false, 10)
+	_draw_button(stance_mode_rect, "姿态", _edit_mode == "stance", _hovered_button_id == "mode:stance", false, 10)
+
+	var actions := UnitRegistry.stance_actions()
+	for action in actions:
+		var action_id := str(action["id"])
+		var button_id := "stance:" + action_id
+		var button_rect: Rect2 = rects[button_id]
+		_draw_button(button_rect, str(action["name"]), _stance_brush == action_id, _hovered_button_id == button_id, false, 10)
+
+	var rows := maxi(int(ceil(float(maxi(actions.size(), 1)) / float(STANCE_COLUMNS))), 1)
+	var summary_y := y + STANCE_PALETTE_TOP + float(rows) * STANCE_ROW_HEIGHT + float(rows - 1) * STANCE_ROW_GAP + 20.0
+	var timeline: Dictionary = _preview_timelines.get(unit.id, {})
+	var summary_color := PANEL_MUTED
+	if not timeline.is_empty():
+		summary_color = PANEL_AMBER if bool(timeline.get("exceeds_turn", false)) else PANEL_TEXT
+	_draw_text(_font_ui, Vector2(x + 14.0, summary_y), _stance_panel_summary(unit), 9, summary_color)
+
+
+func _draw_time_bar() -> void:
+	if _turn == null or not _turn.is_executing():
+		return
+	var panel := _time_bar_rect()
+	draw_style_box(_hud_style, panel)
+	var x := panel.position.x
+	var y := panel.position.y
+	_draw_text(_font_bold, Vector2(x + 14.0, y + 18.0), "执行时间", 11, PANEL_TEXT)
+	if _execution_paused:
+		_draw_text(_font_ui, Vector2(x + 70.0, y + 17.0), "已暂停", 9, PANEL_ACCENT_BRIGHT)
+	_draw_text_right(
+		_font_bold, panel.end.x - 14.0, y + 18.0,
+		"%s / %s" % [_format_seconds(_execution_elapsed), _format_seconds(_turn.turn_seconds)],
+		12, PANEL_AMBER
+	)
+
+	var track := Rect2(x + 14.0, y + 25.0, panel.size.x - 28.0, 8.0)
+	draw_style_box(_bar_bg_style, track)
+	var ratio := clampf(_execution_elapsed / maxf(_turn.turn_seconds, 0.001), 0.0, 1.0)
+	if ratio > 0.0:
+		draw_style_box(_bar_fill_style, Rect2(track.position, Vector2(maxf(track.size.x * ratio, 4.0), track.size.y)))
+	for i in range(1, 12):
+		var tick_x := track.position.x + track.size.x * (float(i) / 12.0)
+		draw_line(Vector2(tick_x, track.position.y + track.size.y), Vector2(tick_x, track.position.y + track.size.y + 3.0), Color(1.0, 1.0, 1.0, 0.18), 1.0)
+
+	var rects := _time_bar_button_rects()
+	var pause_rect: Rect2 = rects["time_pause"]
+	var back_rect: Rect2 = rects["time_back"]
+	var forward_rect: Rect2 = rects["time_forward"]
+	_draw_button(pause_rect, "继续" if _execution_paused else "暂停", _execution_paused, _hovered_button_id == "time_pause", false, 10)
+	_draw_button(back_rect, "回退 30s", false, _hovered_button_id == "time_back", false, 10)
+	_draw_button(forward_rect, "快进 30s", false, _hovered_button_id == "time_forward", false, 10)
+
+
+func _draw_top_right_panel() -> void:
+	if _turn == null:
+		return
+	if _turn.is_executing():
+		_draw_time_bar()
+		return
+	var unit := _selected_unit()
+	if _turn.is_plan_phase() and unit != null and _turn.supports_stances(unit.id):
+		_draw_stance_panel()
 
 
 func _draw_marker(unit: UnitState, rect: Rect2, hovered: bool, selected: bool) -> void:
@@ -933,7 +1479,12 @@ func _draw_left_column(unit: UnitState, rect: Rect2) -> void:
 	_draw_state_tile(Rect2(x + tile_width + 8.0, tile_y, tile_width, 44.0), "暴露等级", str(exposure.get("label", "低")), exposure_color)
 
 	_draw_text(_font_ui, Vector2(x, top + 118.0 + 12.0), "WEGO 指令", 10, PANEL_MUTED)
-	var plan_hint := "计划阶段 · 右键路点" if _turn.is_plan_phase() else "已锁定"
+	var plan_hint := "已锁定"
+	if _turn.is_plan_phase():
+		if _turn.supports_stances(unit.id) and _edit_mode == "stance":
+			plan_hint = "计划阶段 · 右键姿态"
+		else:
+			plan_hint = "计划阶段 · 右键路点"
 	_draw_text_right(_font_ui, rect.end.x, top + 118.0 + 12.0, plan_hint, 9, PANEL_DIM)
 
 	var rects := _button_rects(unit)
@@ -1163,7 +1714,14 @@ func _waypoint_summary(unit_id: String) -> String:
 		joined = "%s → %s → … → %s" % [keys[0], keys[1], keys[keys.size() - 1]]
 	var route: Array = _preview_routes.get(unit_id, [])
 	var steps := maxi(route.size() - 1, 0)
-	return "%d 个：%s（约 %d 格）" % [waypoints.size(), joined, steps]
+	var summary := "%d 个：%s（约 %d 格）" % [waypoints.size(), joined, steps]
+	var timeline: Dictionary = _preview_timelines.get(unit_id, {})
+	if not timeline.is_empty():
+		summary += " · 计划 %s min" % _format_minutes(float(timeline.get("planned_seconds", 0.0)) / 60.0)
+		if bool(timeline.get("exceeds_turn", false)):
+			var final_cell: Vector2i = timeline.get("final_cell", Vector2i.ZERO)
+			summary += " · 最远 %s" % HexGrid.format_key(final_cell)
+	return summary
 
 
 # ---------------------------------------------------------------------------

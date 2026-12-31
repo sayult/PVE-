@@ -1,4 +1,51 @@
 {
+  "infantry_stances": {
+    "default": "tactical_move",
+    "actions": [
+      {
+        "id": "stealth_search",
+        "name": "隐蔽搜索",
+        "minutes_per_cell": 5.76,
+        "switch_minutes": 0.0,
+        "allows_movement": true
+      },
+      {
+        "id": "tactical_move",
+        "name": "战术移动",
+        "minutes_per_cell": 3.6,
+        "switch_minutes": 0.0,
+        "allows_movement": true
+      },
+      {
+        "id": "advance",
+        "name": "推进",
+        "minutes_per_cell": 4.8,
+        "switch_minutes": 0.0,
+        "allows_movement": true
+      },
+      {
+        "id": "forced_march",
+        "name": "急行军",
+        "minutes_per_cell": 2.5,
+        "switch_minutes": 0.0,
+        "allows_movement": true
+      },
+      {
+        "id": "assault",
+        "name": "突击",
+        "minutes_per_cell": 2.88,
+        "switch_minutes": 2.0,
+        "allows_movement": true
+      },
+      {
+        "id": "hold_guard",
+        "name": "固守/警戒",
+        "minutes_per_cell": 0.0,
+        "switch_minutes": 1.0,
+        "allows_movement": false
+      }
+    ]
+  },
   "units": [
     {
       "id": "armor_blank_01",
