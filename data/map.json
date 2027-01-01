@@ -2,7 +2,13 @@
   "terrain": {
     "forest": ["C3", "D3", "E3", "F3", "C4", "D4", "E4", "E5"],
     "highland": ["N3", "O3", "N4", "O4", "P4"],
-    "buildings": ["H7", "J7", "L7", "I9", "M9"]
+    "buildings": [
+      "F4", "G4", "H4", "I4", "J4",
+      "F5", "G5", "H5", "I5", "J5",
+      "F6", "G6", "H6", "I6", "J6", "L6", "M6",
+      "F7", "G7", "H7", "I7", "J7", "L7", "M7",
+      "I9", "M9"
+    ]
   },
   "terrain_rules": {
     "open": {"name": "开阔地面", "move_multiplier": 1.0, "vehicle_allowed": true, "elevation": 0, "los_elevation": 0},
@@ -14,11 +20,39 @@
     "buildings": {"name": "建筑群", "elevation": 1, "los_elevation": 1}
   },
   "building_footprints": {
-    "H7": {"shape": "h_block", "size_m": [104.0, 62.0], "wing_m": 20.0},
-    "J7": {"shape": "l_block", "size_m": [108.0, 72.0], "wing_m": 24.0},
-    "L7": {"shape": "warehouse", "size_m": [132.0, 66.0]},
-    "I9": {"shape": "u_block", "size_m": [104.0, 78.0], "wing_m": 25.0},
-    "M9": {"shape": "ring", "size_m": [86.0, 62.0], "wing_m": 18.0}
+    "H7": {"shape": "h_block", "size_m": [46.0, 27.0], "wing_m": 7.0},
+    "J7": {"shape": "l_block", "size_m": [48.0, 29.0], "wing_m": 7.5},
+    "L7": {"shape": "warehouse", "size_m": [56.0, 27.0]},
+    "I9": {"shape": "u_block", "size_m": [46.0, 29.0], "wing_m": 7.0},
+    "M9": {"shape": "ring", "size_m": [31.0, 23.0], "wing_m": 4.5}
+  },
+  "building_clusters": {
+    "F4": {"style": "industrial", "rotation_deg": -8.0, "density": 0.95},
+    "G4": {"style": "industrial", "rotation_deg": -8.0, "density": 0.95},
+    "H4": {"style": "industrial", "rotation_deg": -8.0, "density": 0.95},
+    "I4": {"style": "industrial", "rotation_deg": -8.0, "density": 0.95},
+    "J4": {"style": "industrial", "rotation_deg": -8.0, "density": 0.95},
+    "F5": {"style": "industrial", "rotation_deg": -8.0, "density": 0.95},
+    "G5": {"style": "industrial", "rotation_deg": -8.0, "density": 0.95},
+    "H5": {"style": "mixed", "rotation_deg": -3.0, "density": 0.9},
+    "I5": {"style": "mixed", "rotation_deg": -3.0, "density": 0.9},
+    "J5": {"style": "mixed", "rotation_deg": -3.0, "density": 0.9},
+    "F6": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "G6": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "H6": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "I6": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "J6": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "L6": {"style": "mixed", "rotation_deg": 2.0, "density": 0.9},
+    "M6": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "F7": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "G7": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "H7": {"style": "residential", "rotation_deg": 0.0, "density": 0.85},
+    "I7": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "J7": {"style": "residential", "rotation_deg": 0.0, "density": 0.85},
+    "L7": {"style": "industrial", "rotation_deg": 0.0, "density": 0.8},
+    "M7": {"style": "residential", "rotation_deg": 2.0, "density": 0.9},
+    "I9": {"style": "residential", "rotation_deg": -6.0, "density": 0.85},
+    "M9": {"style": "residential", "rotation_deg": -6.0, "density": 0.85}
   },
   "roads": {
     "main": ["A8", "B8", "C8", "D8", "E8", "F8", "G8", "H8", "I8", "J8", "K8", "L8", "M8", "N8", "O8", "P8", "Q8", "R8"],

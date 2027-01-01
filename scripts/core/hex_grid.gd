@@ -5,6 +5,8 @@ extends RefCounted
 
 const SQRT3 := 1.7320508075688772
 const INVALID_CELL := Vector2i(-1, -1)
+## 普通光学视线的基础距离（六角格距离）；当前版本暂定 3 格。
+const LOS_BASE_RANGE := 3
 const DIRS_EVEN: Array = [
 	Vector2i(1, 0), Vector2i(0, -1), Vector2i(-1, -1),
 	Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(0, 1),
@@ -202,9 +204,12 @@ func hex_line(start: Vector2i, goal: Vector2i) -> Array[Vector2i]:
 	return result
 
 
-## 普通光学视线判定（本版本全图范围，不受距离限制）。
-## 规则：观察者与目标格之间的任一中间格，若其视线等效高程严格大于
-## max(观察者所在格视线等效高程, 目标格视线等效高程)，则判定被遮挡。
+## 普通光学视线判定。
+## 规则：
+##   - 基础视线距离为 LOS_BASE_RANGE（当前 3 格），超出距离不可见；
+##   - 取单位格中心到目标格中心的六格直线；若任一中间格的视线等效高程
+##     严格大于观察者所在格的视线等效高程，则判定被遮挡。
+##   - 只比较中间格；目标格自身的高程不参与遮挡比较。
 ## 密林的等效高程为 1，高地为 2，建筑为 1，开阔地面/道路为 0。
 func line_of_sight(observer_cell: Vector2i, target_cell: Vector2i, terrain_map: TerrainMap) -> Dictionary:
 	if terrain_map == null or not in_bounds(observer_cell) or not in_bounds(target_cell):
@@ -213,29 +218,46 @@ func line_of_sight(observer_cell: Vector2i, target_cell: Vector2i, terrain_map: 
 			"observer_cell": observer_cell, "target_cell": target_cell,
 			"observer_elevation": 0, "target_elevation": 0, "blocker_elevation": 0,
 			"threshold": 0, "observer_sight": 0, "line": [],
+			"distance": 0, "sight_range": LOS_BASE_RANGE,
 		}
 	var line := hex_line(observer_cell, target_cell)
 	var observer_elevation := terrain_map.los_elevation(observer_cell)
 	var target_elevation := terrain_map.los_elevation(target_cell)
-	var threshold := maxi(observer_elevation, target_elevation)
+	var cell_distance := distance(observer_cell, target_cell)
+	if cell_distance > LOS_BASE_RANGE:
+		return {
+			"visible": false, "reason": "range", "blocker": INVALID_CELL,
+			"observer_cell": observer_cell, "target_cell": target_cell,
+			"observer_elevation": observer_elevation, "target_elevation": target_elevation,
+			"blocker_elevation": 0, "threshold": observer_elevation,
+			"observer_sight": observer_elevation, "line": line,
+			"distance": cell_distance, "sight_range": LOS_BASE_RANGE,
+		}
 	for i in range(1, line.size() - 1):
 		var cell := line[i]
 		var elevation := terrain_map.los_elevation(cell)
-		if elevation > threshold:
+		if elevation > observer_elevation:
 			return {
 				"visible": false, "reason": "elevation", "blocker": cell,
 				"observer_cell": observer_cell, "target_cell": target_cell,
 				"observer_elevation": observer_elevation, "target_elevation": target_elevation,
-				"blocker_elevation": elevation, "threshold": threshold,
+				"blocker_elevation": elevation, "threshold": observer_elevation,
 				"observer_sight": observer_elevation, "line": line,
+				"distance": cell_distance, "sight_range": LOS_BASE_RANGE,
 			}
 	return {
 		"visible": true, "reason": "clear", "blocker": INVALID_CELL,
 		"observer_cell": observer_cell, "target_cell": target_cell,
 		"observer_elevation": observer_elevation, "target_elevation": target_elevation,
-		"blocker_elevation": 0, "threshold": threshold,
+		"blocker_elevation": 0, "threshold": observer_elevation,
 		"observer_sight": observer_elevation, "line": line,
+		"distance": cell_distance, "sight_range": LOS_BASE_RANGE,
 	}
+
+
+## 当前版本的观察距离；保留接口供后续加入高程/装备修正。
+func sight_range_for(_observer_cell: Vector2i) -> int:
+	return LOS_BASE_RANGE
 
 
 func has_line_of_sight(observer_cell: Vector2i, target_cell: Vector2i, terrain_map: TerrainMap) -> bool:

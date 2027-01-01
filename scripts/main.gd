@@ -14,46 +14,55 @@ const FALLBACK_ROWS := 14
 const FALLBACK_ACROSS_FLATS_M := 250.0
 const FIT_RATIO := 0.94
 
-const BACKGROUND := Color("#8FA36C")
-const GRID_LINE := Color(0.10, 0.16, 0.10, 0.24)
-const GRID_LINE_WIDTH := 1.0
+const BACKGROUND := Color("#767B6B")
+const GRID_LINE := Color(0.09, 0.11, 0.09, 0.30)
+const GRID_LINE_WIDTH := 0.8
 const GRID_EXTENSION_COLS := 7
 const GRID_EXTENSION_ROWS := 5
-const FIELD_BORDER := Color(0.20, 0.27, 0.13, 0.44)
+const FIELD_BORDER := Color(0.17, 0.20, 0.15, 0.24)
 
-const FOREST_UNDERSTORY := Color(0.09, 0.18, 0.08, 0.15)
-const FOREST_CANOPY := Color("#2F5E36")
-const FOREST_CANOPY_SHADE := Color("#234A2C")
-const FOREST_CANOPY_LIGHT := Color("#4C7D44")
-const FOREST_CANOPY_HIGHLIGHT := Color("#739F59")
-const FOREST_TRUNK := Color("#5B4A30")
+# 俯视航拍风格的暗绿树冠：不再画树干/高亮图标，改用小块密集树冠。
+const FOREST_UNDERSTORY := Color(0.07, 0.11, 0.07, 0.25)
+const FOREST_CANOPY := Color("#3B4738")
+const FOREST_CANOPY_SHADE := Color("#2C372D")
+const FOREST_CANOPY_LIGHT := Color("#4B5944")
+const FOREST_CANOPY_HIGHLIGHT := Color("#58664D")
 
-const HIGHLAND_GROUND := Color(0.48, 0.40, 0.25, 0.16)
-const HIGHLAND_BASE := Color("#9C8B61")
-const HIGHLAND_LIGHT := Color("#B39F72")
-const HIGHLAND_SHADOW := Color("#7C6C4D")
-const HIGHLAND_LINE := Color("#6B5A3B")
+const HIGHLAND_GROUND := Color(0.40, 0.38, 0.30, 0.18)
+const HIGHLAND_BASE := Color("#8D856F")
+const HIGHLAND_LIGHT := Color("#A19880")
+const HIGHLAND_SHADOW := Color("#6F6856")
+const HIGHLAND_LINE := Color("#595244")
 
-const BUILDING_YARD := Color(0.75, 0.72, 0.60, 0.55)
-const BUILDING_SHADOW := Color(0.12, 0.10, 0.07, 0.42)
-const BUILDING_ROOF := Color("#B5674B")
-const BUILDING_ROOF_STONE := Color("#8E8C81")
-const BUILDING_ROOF_TAN := Color("#A78459")
-const BUILDING_OUTLINE := Color("#3E332B")
-const BUILDING_COURTYARD := Color("#C4B790")
+# 城镇底色改成低饱和度的灰褐色；建筑屋顶用暗蓝灰/石灰色/土黄。
+const BUILDING_YARD := Color(0.58, 0.56, 0.50, 0.64)
+const BUILDING_SHADOW := Color(0.06, 0.06, 0.05, 0.30)
+const BUILDING_ROOF := Color("#737A7D")
+const BUILDING_ROOF_STONE := Color("#8D8D86")
+const BUILDING_ROOF_TAN := Color("#A29480")
+const BUILDING_ROOF_BRICK := Color("#8F786D")
+const BUILDING_OUTLINE := Color(0.11, 0.10, 0.09, 0.82)
+const BUILDING_COURTYARD := Color("#ADA28C")
 
-const MAIN_ROAD_CASING := Color("#5A4B37")
-const MAIN_ROAD_FILL := Color("#EAD8A6")
-const SECONDARY_ROAD_CASING := Color("#5C4F3B")
-const SECONDARY_ROAD_FILL := Color("#D7C59A")
-const MAIN_ROAD_CASING_WIDTH_M := 56.0
-const MAIN_ROAD_FILL_WIDTH_M := 34.0
-const SECONDARY_ROAD_CASING_WIDTH_M := 42.0
-const SECONDARY_ROAD_FILL_WIDTH_M := 20.0
+# 200m 参照比例下道路应是很细的深灰带；250m 格中主路约 18m、支路约 10m。
+const MAIN_ROAD_CASING := Color("#3E403C")
+const MAIN_ROAD_FILL := Color("#6C6C65")
+const SECONDARY_ROAD_CASING := Color("#41423E")
+const SECONDARY_ROAD_FILL := Color("#828073")
+const MAIN_ROAD_CASING_WIDTH_M := 18.0
+const MAIN_ROAD_FILL_WIDTH_M := 10.0
+const SECONDARY_ROAD_CASING_WIDTH_M := 10.0
+const SECONDARY_ROAD_FILL_WIDTH_M := 5.5
 
 var _grid: HexGrid
 var _terrain_cells: Dictionary = {}
 var _buildings: Dictionary = {}
+## 从 map.json 的 building_clusters 读取的街区风格描述。
+var _building_cluster_styles: Dictionary = {}
+## 每格由程序化生成的小型建筑剪影（位置/尺寸/朝向/屋顶颜色）。
+var _building_clusters: Dictionary = {}
+## 每格程序化生成的街区内部道路（仅视觉，不改变地形规则）。
+var _building_cluster_lanes: Dictionary = {}
 var _roads: Array = []
 var _overlay: UnitOverlay
 var _pixels_per_meter := 0.0
@@ -125,6 +134,9 @@ func _load_grid() -> HexGrid:
 func _load_map() -> void:
 	_terrain_cells.clear()
 	_buildings.clear()
+	_building_cluster_styles.clear()
+	_building_clusters.clear()
+	_building_cluster_lanes.clear()
 	_roads.clear()
 	_terrain_map = TerrainMap.new(_grid.columns, _grid.rows)
 	if not FileAccess.file_exists(MAP_DATA_PATH):
@@ -156,6 +168,14 @@ func _load_map() -> void:
 			if _in_bounds(cell) and typeof(footprint) == TYPE_DICTIONARY:
 				_buildings[cell] = footprint
 
+	var cluster_data = data.get("building_clusters", {})
+	if typeof(cluster_data) == TYPE_DICTIONARY:
+		for key in cluster_data:
+			var cell := _parse_cell(str(key))
+			var descriptor = cluster_data[key]
+			if _in_bounds(cell) and typeof(descriptor) == TYPE_DICTIONARY:
+				_building_cluster_styles[cell] = descriptor
+
 	var road_data = data.get("roads", {})
 	if typeof(road_data) == TYPE_DICTIONARY:
 		for kind in road_data:
@@ -169,6 +189,166 @@ func _load_map() -> void:
 					cells.append(cell)
 			if cells.size() >= 2:
 				_roads.append({"kind": str(kind), "cells": cells})
+
+	_generate_building_clusters()
+
+
+## 为每个建筑格生成一簇小尺度俯视建筑剪影；旧建筑标志（building_footprints）
+## 保留为街区中的大型地标，其周围由程序化生成的小建筑围绕。
+func _generate_building_clusters() -> void:
+	_building_clusters.clear()
+	_building_cluster_lanes.clear()
+	var roof_colors := _roof_palette()
+	for cell in _terrain_cells:
+		if str(_terrain_cells[cell]) != "buildings":
+			continue
+		var coord: Vector2i = cell
+		var descriptor: Dictionary = _building_cluster_styles.get(coord, {})
+		var style := str(descriptor.get("style", "residential"))
+		var density := clampf(float(descriptor.get("density", 0.9)), 0.0, 1.0)
+		var cluster_rotation := deg_to_rad(float(descriptor.get("rotation_deg", 0.0)))
+		var rng := RandomNumberGenerator.new()
+		rng.seed = absi(coord.x * 73856093 + coord.y * 19349663 + 83492791)
+		cluster_rotation += deg_to_rad(rng.randf_range(-3.0, 3.0))
+		var slots: Array = []
+		var lanes_local: Array = []
+		match style:
+			"industrial":
+				_append_shed_row(slots, rng, density, -40.0, [-58.0, 0.0, 58.0], roof_colors)
+				_append_shed_row(slots, rng, density, 40.0, [-58.0, 0.0, 58.0], roof_colors)
+				lanes_local.append({"position": Vector2(0.0, 0.0), "size": Vector2(190.0, 7.0)})
+			"mixed":
+				_append_house_row(slots, rng, density, -57.0, roof_colors)
+				_append_house_row(slots, rng, density, 57.0, roof_colors)
+				_append_shed_row(slots, rng, density, 0.0, [-38.0, 38.0], roof_colors)
+				lanes_local.append({"position": Vector2(0.0, -27.0), "size": Vector2(190.0, 5.5)})
+				lanes_local.append({"position": Vector2(0.0, 27.0), "size": Vector2(190.0, 5.5)})
+			_:
+				_append_house_row(slots, rng, density, -57.0, roof_colors)
+				_append_house_row(slots, rng, density, -19.0, roof_colors)
+				_append_house_row(slots, rng, density, 19.0, roof_colors)
+				_append_house_row(slots, rng, density, 57.0, roof_colors)
+				lanes_local.append({"position": Vector2(0.0, -38.0), "size": Vector2(190.0, 5.0)})
+				lanes_local.append({"position": Vector2(0.0, 0.0), "size": Vector2(190.0, 5.0)})
+				lanes_local.append({"position": Vector2(0.0, 38.0), "size": Vector2(190.0, 5.0)})
+		var clearance := _landmark_clearance(coord)
+		var entries: Array = []
+		for slot in slots:
+			var entry: Dictionary = slot
+			var local_position: Vector2 = entry.get("position", Vector2.ZERO)
+			var rotated_position := local_position.rotated(cluster_rotation)
+			if rotated_position.length() < clearance:
+				continue
+			entry["position"] = rotated_position
+			entry["rotation"] = cluster_rotation + float(entry.get("rotation", 0.0))
+			entries.append(entry)
+		_building_clusters[coord] = entries
+		var lanes: Array = []
+		for raw_lane in lanes_local:
+			var lane: Dictionary = raw_lane
+			var lane_pos: Vector2 = lane.get("position", Vector2.ZERO)
+			lanes.append({
+				"position": lane_pos.rotated(cluster_rotation),
+				"size": lane.get("size", Vector2(180.0, 5.0)),
+				"rotation": cluster_rotation,
+			})
+		_building_cluster_lanes[coord] = lanes
+
+
+func _append_house_row(slots: Array, rng: RandomNumberGenerator, density: float, row_y: float, roof_colors: Array) -> void:
+	var x := -67.0
+	while x < 69.0:
+		var width := rng.randf_range(14.0, 24.0)
+		var depth := rng.randf_range(10.0, 14.0)
+		var roll := rng.randf()
+		if roll < 0.18:
+			width = rng.randf_range(34.0, 48.0)
+			depth = rng.randf_range(11.0, 14.5)
+		elif roll < 0.36:
+			width = rng.randf_range(25.0, 33.0)
+			depth = rng.randf_range(11.0, 15.0)
+		var spacing := rng.randf_range(4.0, 10.0)
+		var center_x := x + width * 0.5
+		if center_x > 72.0:
+			break
+		if rng.randf() <= density:
+			var position := Vector2(
+				center_x + rng.randf_range(-2.0, 2.0),
+				row_y + rng.randf_range(-4.0, 4.0)
+			)
+			var shape := "rect" if roll < 0.08 else "pitched"
+			var wing := 0.0
+			if roll < 0.18 and rng.randf() < 0.35:
+				shape = "l_block"
+				wing = clampf(depth * 0.30, 3.5, 5.5)
+			elif roll < 0.36 and rng.randf() < 0.16:
+				shape = "u_block"
+				wing = clampf(depth * 0.28, 3.0, 5.0)
+			var color: Color = roof_colors[rng.randi_range(0, roof_colors.size() - 1)]
+			slots.append(_cluster_entry(
+				position, Vector2(width, depth), shape,
+				rng.randf_range(-0.06, 0.06), color, wing
+			))
+		x += width + spacing
+
+
+func _append_shed_row(slots: Array, rng: RandomNumberGenerator, density: float, row_y: float, columns: Array, roof_colors: Array) -> void:
+	for column_x in columns:
+		if rng.randf() > density:
+			continue
+		var width := rng.randf_range(34.0, 46.0)
+		var depth := rng.randf_range(18.0, 26.0)
+		var position := Vector2(
+			float(column_x) + rng.randf_range(-3.5, 3.5),
+			row_y + rng.randf_range(-5.0, 5.0)
+		)
+		var shape_roll := rng.randf()
+		var shape := "rect"
+		var wing := 0.0
+		if shape_roll < 0.35:
+			shape = "warehouse"
+		elif shape_roll < 0.55:
+			shape = "l_block"
+			wing = clampf(depth * 0.32, 5.0, 8.0)
+		elif shape_roll < 0.68:
+			shape = "u_block"
+			wing = clampf(depth * 0.30, 4.5, 7.5)
+		var color: Color = roof_colors[rng.randi_range(0, mini(roof_colors.size() - 1, 3))]
+		slots.append(_cluster_entry(
+			position, Vector2(width, depth), shape,
+			rng.randf_range(-0.03, 0.03), color, wing
+		))
+
+
+func _cluster_entry(
+	position: Vector2, size: Vector2, shape: String,
+	rotation: float, color: Color, wing: float = 0.0
+) -> Dictionary:
+	return {
+		"position": position,
+		"size": size,
+		"shape": shape,
+		"rotation": rotation,
+		"color": color,
+		"wing": wing,
+	}
+
+
+func _roof_palette() -> Array:
+	return [
+		BUILDING_ROOF, BUILDING_ROOF_STONE, BUILDING_ROOF_TAN,
+		BUILDING_ROOF_BRICK, Color("#777B76"), Color("#8C8375"),
+	]
+
+
+func _landmark_clearance(cell: Vector2i) -> float:
+	var footprint = _buildings.get(cell, {})
+	if typeof(footprint) != TYPE_DICTIONARY:
+		return 0.0
+	var size_data = (footprint as Dictionary).get("size_m", [])
+	if typeof(size_data) == TYPE_ARRAY and size_data.size() >= 2:
+		return maxf(float(size_data[0]), float(size_data[1])) * 0.5 + 8.0
+	return 0.0
 
 
 func _parse_cell(key: String) -> Vector2i:
@@ -198,11 +378,11 @@ func _generate_field_patches() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 59021
 	var palette: Array[Color] = [
-		Color(0.49, 0.63, 0.32, 0.94), Color(0.57, 0.68, 0.37, 0.92),
-		Color(0.69, 0.72, 0.41, 0.90), Color(0.43, 0.58, 0.28, 0.94),
-		Color(0.60, 0.66, 0.34, 0.92), Color(0.73, 0.70, 0.43, 0.90),
-		Color(0.39, 0.54, 0.25, 0.94), Color(0.66, 0.72, 0.46, 0.92),
-		Color(0.72, 0.62, 0.40, 0.91),
+		Color(0.56, 0.60, 0.49, 0.62), Color(0.62, 0.63, 0.53, 0.60),
+		Color(0.69, 0.65, 0.55, 0.58), Color(0.50, 0.55, 0.46, 0.64),
+		Color(0.65, 0.66, 0.55, 0.58), Color(0.72, 0.67, 0.57, 0.54),
+		Color(0.47, 0.52, 0.43, 0.64), Color(0.66, 0.67, 0.57, 0.56),
+		Color(0.70, 0.62, 0.51, 0.54),
 	]
 	var leaves: Array = []
 	_split_field_rect(Rect2(-0.05, -0.05, 1.10, 1.10), 0, rng, leaves)
@@ -217,6 +397,8 @@ func _generate_field_patches() -> void:
 		_field_patches.append({
 			"points": PackedVector2Array([a_corner, b_corner, c_corner, d_corner]),
 			"color": palette[rng.randi_range(0, palette.size() - 1)],
+			"crop_lanes": rng.randf() < 0.68,
+			"crop_vertical": rng.randf() < 0.5,
 		})
 		if rng.randf() < 0.18:
 			var corners: Array[Vector2] = [a_corner, b_corner, c_corner, d_corner]
@@ -269,19 +451,19 @@ func _draw_field_hedges() -> void:
 		var length := start.distance_to(end)
 		var direction := (end - start).normalized()
 		var normal := Vector2(-direction.y, direction.x)
-		var count := maxi(int(length / 7.0), 3)
+		var count := maxi(int(length / 8.0), 3)
 		for i in range(count + 1):
 			var t := float(i) / float(count)
 			var center_point := start.lerp(end, t)
 			var wobble := sin(float(i) * 2.13 + start.x * 0.07 + start.y * 0.03)
-			var offset := normal * (wobble * 3.0)
-			var radius := 3.5 + sin(float(i) * 1.73 + start.y * 0.05) * 1.2
-			draw_circle(center_point + offset + normal * 2.0 + Vector2(0.5, 1.4), radius + 0.8, Color(0.15, 0.27, 0.12, 0.84))
-			draw_circle(center_point + offset, radius, Color(0.24, 0.40, 0.20, 0.92))
+			var offset := normal * (wobble * 2.2)
+			var radius := 1.7 + sin(float(i) * 1.73 + start.y * 0.05) * 0.5
+			draw_circle(center_point + offset + normal * 1.4 + Vector2(0.4, 1.1), radius + 0.5, Color(0.08, 0.12, 0.08, 0.72))
+			draw_circle(center_point + offset, radius, Color(0.19, 0.26, 0.17, 0.88))
 			if i % 4 == 0:
 				var side := 1.0 if wobble > 0.0 else -1.0
-				var second := center_point - offset * 0.3 + normal * (5.0 * side) + Vector2(0.0, 0.8)
-				draw_circle(second, radius * 0.68, Color(0.29, 0.46, 0.23, 0.88))
+				var second := center_point - offset * 0.3 + normal * (3.4 * side) + Vector2(0.0, 0.6)
+				draw_circle(second, radius * 0.64, Color(0.28, 0.35, 0.23, 0.82))
 
 
 func _draw_field_patches() -> void:
@@ -292,7 +474,31 @@ func _draw_field_patches() -> void:
 		var screen_points := PackedVector2Array()
 		for point in normalized:
 			screen_points.append(Vector2(point.x * size.x, point.y * size.y))
-		draw_colored_polygon(screen_points, patch["color"])
+		var fill_color: Color = patch["color"]
+		draw_colored_polygon(screen_points, fill_color)
+		if bool(patch.get("crop_lanes", false)):
+			var lane_color := fill_color.darkened(0.16)
+			lane_color.a = 0.20
+			var top_length := screen_points[0].distance_to(screen_points[1])
+			var side_length := screen_points[0].distance_to(screen_points[3])
+			if bool(patch.get("crop_vertical", false)):
+				var lane_count := clampi(int(side_length / 16.0), 2, 7)
+				for i in range(1, lane_count):
+					var t := float(i) / float(lane_count)
+					draw_line(
+						screen_points[0].lerp(screen_points[1], t),
+						screen_points[3].lerp(screen_points[2], t),
+						lane_color, 1.0, true
+					)
+			else:
+				var lane_count := clampi(int(top_length / 16.0), 2, 7)
+				for i in range(1, lane_count):
+					var t := float(i) / float(lane_count)
+					draw_line(
+						screen_points[0].lerp(screen_points[3], t),
+						screen_points[1].lerp(screen_points[2], t),
+						lane_color, 1.0, true
+					)
 		var outline := PackedVector2Array(screen_points)
 		outline.append(screen_points[0])
 		draw_polyline(outline, FIELD_BORDER, 1.0, true)
@@ -302,8 +508,8 @@ func _generate_terrain_texture() -> void:
 	var width := 512
 	var height := 272
 	var palette: Array[Color] = [
-		Color("#86A25C"), Color("#96AE66"), Color("#A8B572"),
-		Color("#7A9655"), Color("#A0AF63"), Color("#708D4F"), Color("#B5AF78"),
+		Color("#858B79"), Color("#929683"), Color("#A09E8A"),
+		Color("#7C8371"), Color("#989B87"), Color("#757D6C"), Color("#A8A28E"),
 	]
 	var broad := FastNoiseLite.new()
 	broad.seed = 7319
@@ -349,13 +555,14 @@ func _draw() -> void:
 		draw_texture_rect(_terrain_texture, Rect2(Vector2.ZERO, size), false)
 	_draw_field_patches()
 	if _terrain_texture != null:
-		draw_texture_rect(_terrain_texture, Rect2(Vector2.ZERO, size), false, Color(1.0, 1.0, 1.0, 0.13))
+		draw_texture_rect(_terrain_texture, Rect2(Vector2.ZERO, size), false, Color(1.0, 1.0, 1.0, 0.18))
 	_draw_field_hedges()
 
 	_draw_terrain_regions(_board_origin, _pixels_per_meter, _cell_radius_px)
 	_draw_terrain_marks(_board_origin, _pixels_per_meter, _cell_radius_px)
 	_draw_roads(_board_origin, _pixels_per_meter)
 	_draw_grid(_board_origin, _pixels_per_meter, _cell_radius_px)
+	_draw_scale_bar()
 
 
 ## 在连续地形底图上绘制跨格的自然斑块，不再给每个六角格填一整块深色底。
@@ -375,7 +582,15 @@ func _draw_terrain_regions(origin: Vector2, pixels_per_meter: float, radius_px: 
 			"highland":
 				_fill_ellipse(center + Vector2(0.0, 0.14) * radius_px, Vector2(radius_px * 0.72, radius_px * 0.48), HIGHLAND_GROUND)
 			"buildings":
-				_fill_ellipse(center, Vector2(radius_px * 0.70, radius_px * 0.62), BUILDING_YARD)
+				var yard_rng := RandomNumberGenerator.new()
+				yard_rng.seed = absi(coord.x * 15485863 + coord.y * 32452843 + 7)
+				var yard_color := BUILDING_YARD.lerp(
+					Color(0.64, 0.60, 0.53, 0.62), yard_rng.randf_range(0.0, 0.55)
+				)
+				_fill_irregular_blob(
+					center, Vector2(radius_px * 1.08, radius_px * 0.90),
+					yard_color, yard_rng
+				)
 
 
 func _draw_terrain_marks(origin: Vector2, pixels_per_meter: float, radius_px: float) -> void:
@@ -389,32 +604,30 @@ func _draw_terrain_marks(origin: Vector2, pixels_per_meter: float, radius_px: fl
 			"highland":
 				_draw_highland_ridge(coord, center, radius_px)
 			"buildings":
+				_draw_building_cluster(coord, center, pixels_per_meter)
 				var footprint: Dictionary = _buildings.get(coord, {})
 				if not footprint.is_empty():
 					_draw_building_footprint(coord, center, footprint, pixels_per_meter)
 
 
 func _draw_forest_tree(cell: Vector2i, center: Vector2, radius_px: float) -> void:
-	var offsets: Array[Vector2] = [
-		Vector2(-0.50, 0.04), Vector2(-0.30, -0.25), Vector2(-0.06, -0.38),
-		Vector2(0.22, -0.32), Vector2(0.44, -0.12), Vector2(0.43, 0.18),
-		Vector2(0.22, 0.39), Vector2(-0.06, 0.38), Vector2(-0.35, 0.25),
-		Vector2(-0.02, 0.02),
-	]
 	var rng := RandomNumberGenerator.new()
-	rng.seed = absi(cell.x * 7919 + cell.y * 104729 + 17)
-	for offset in offsets:
-		var jitter := Vector2(rng.randf_range(-0.05, 0.05), rng.randf_range(-0.05, 0.05))
-		var p := center + (offset + jitter) * radius_px
-		var canopy := rng.randf_range(0.16, 0.23) * radius_px
-		draw_line(
-			p + Vector2(0.0, canopy * 0.45), p + Vector2(0.0, canopy * 1.02),
-			FOREST_TRUNK, maxf(radius_px * 0.032, 1.0), true
-		)
-		draw_circle(p + Vector2(canopy * 0.12, canopy * 0.10), canopy, FOREST_CANOPY_SHADE)
-		draw_circle(p, canopy, FOREST_CANOPY)
-		draw_circle(p + Vector2(-canopy * 0.18, -canopy * 0.22), canopy * 0.70, FOREST_CANOPY_LIGHT)
-		draw_circle(p + Vector2(-canopy * 0.32, -canopy * 0.36), canopy * 0.27, FOREST_CANOPY_HIGHLIGHT)
+	rng.seed = absi(cell.x * 7919 + cell.y * 104729 + 23)
+	var canopy_palette: Array[Color] = [
+		FOREST_CANOPY_SHADE, FOREST_CANOPY, FOREST_CANOPY_LIGHT,
+	]
+	for i in range(26):
+		var angle := rng.randf_range(0.0, TAU)
+		var distance := sqrt(rng.randf()) * radius_px * 0.64
+		var p := center + Vector2(cos(angle), sin(angle)) * distance
+		var canopy := rng.randf_range(0.045, 0.085) * radius_px
+		var canopy_color: Color = canopy_palette[rng.randi_range(0, canopy_palette.size() - 1)]
+		draw_circle(p + Vector2(canopy * 0.22, canopy * 0.28), canopy, FOREST_UNDERSTORY)
+		draw_circle(p, canopy, canopy_color)
+		if rng.randf() < 0.55:
+			draw_circle(p + Vector2(-canopy * 0.24, -canopy * 0.26), canopy * 0.55, FOREST_CANOPY_LIGHT)
+		if rng.randf() < 0.20:
+			draw_circle(p + Vector2(-canopy * 0.34, -canopy * 0.38), canopy * 0.26, FOREST_CANOPY_HIGHLIGHT)
 
 
 func _draw_highland_ridge(cell: Vector2i, center: Vector2, radius_px: float) -> void:
@@ -450,46 +663,173 @@ func _fill_ellipse(center: Vector2, radii: Vector2, color: Color, segments: int 
 	draw_colored_polygon(points, color)
 
 
+func _fill_irregular_blob(
+	center: Vector2, radii: Vector2, color: Color,
+	rng: RandomNumberGenerator, segments: int = 18
+) -> void:
+	var points := PackedVector2Array()
+	for i in range(segments):
+		var angle := TAU * float(i) / float(segments)
+		var wobble := rng.randf_range(-0.10, 0.10)
+		points.append(center + Vector2(
+			cos(angle) * radii.x * (1.0 + wobble),
+			sin(angle) * radii.y * (1.0 + wobble * 0.7)
+		))
+	draw_colored_polygon(points, color)
+
+
 func _draw_building_footprint(cell: Vector2i, center: Vector2, definition: Dictionary, pixels_per_meter: float) -> void:
-	var roof_choices: Array[Color] = [BUILDING_ROOF, BUILDING_ROOF_STONE, BUILDING_ROOF_TAN]
+	var roof_choices := _roof_palette()
 	var roof_color: Color = roof_choices[posmod(cell.x * 2 + cell.y * 3, roof_choices.size())]
 	var size_data = definition.get("size_m", [])
 	if typeof(size_data) != TYPE_ARRAY or size_data.size() != 2:
 		return
-	var building_scale := 1.16
 	var geometry := _building_geometry(
 		str(definition.get("shape", "")),
-		float(size_data[0]) * building_scale,
-		float(size_data[1]) * building_scale,
-		float(definition.get("wing_m", 16.0)) * building_scale
+		float(size_data[0]),
+		float(size_data[1]),
+		float(definition.get("wing_m", 8.0))
 	)
-	# 建筑轮廓保持与主路平行/垂直，只允许 90° 的整数倍旋转。
-	var rotation_deg := roundf(float(definition.get("rotation_deg", 0.0)) / 90.0) * 90.0
-	var rotation := deg_to_rad(rotation_deg)
+	var rotation := deg_to_rad(float(definition.get("rotation_deg", 0.0)))
+	_draw_building_shape(center, geometry, rotation, pixels_per_meter, roof_color)
+
+
+func _draw_building_cluster(cell: Vector2i, center: Vector2, pixels_per_meter: float) -> void:
+	var entries = _building_clusters.get(cell, [])
+	if typeof(entries) != TYPE_ARRAY:
+		return
+	for raw_entry in entries:
+		if typeof(raw_entry) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw_entry
+		var local: Vector2 = entry.get("position", Vector2.ZERO)
+		_draw_cluster_lot(center + local * pixels_per_meter, entry, pixels_per_meter)
+	_draw_cluster_lanes(cell, center, pixels_per_meter)
+	_draw_town_greenery(cell, center, pixels_per_meter)
+	for raw_entry in entries:
+		if typeof(raw_entry) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw_entry
+		var local: Vector2 = entry.get("position", Vector2.ZERO)
+		_draw_cluster_building(center + local * pixels_per_meter, entry, pixels_per_meter)
+
+
+func _draw_town_greenery(cell: Vector2i, center: Vector2, pixels_per_meter: float) -> void:
+	var radius_px := _grid.circumradius_m * pixels_per_meter
+	var style := str((_building_cluster_styles.get(cell, {}) as Dictionary).get("style", "residential"))
+	var tree_count := 9
+	if style == "industrial":
+		tree_count = 4
+	elif style == "mixed":
+		tree_count = 7
+	var rng := RandomNumberGenerator.new()
+	rng.seed = absi(cell.x * 83492791 + cell.y * 297121507 + 131)
+	for i in range(tree_count):
+		var angle := rng.randf_range(0.0, TAU)
+		var distance := sqrt(rng.randf()) * radius_px * 0.80
+		var p := center + Vector2(cos(angle), sin(angle)) * distance
+		var canopy := rng.randf_range(0.032, 0.060) * radius_px
+		draw_circle(p + Vector2(canopy * 0.20, canopy * 0.24), canopy, Color(0.07, 0.10, 0.07, 0.25))
+		draw_circle(p, canopy, FOREST_CANOPY)
+		if rng.randf() < 0.55:
+			draw_circle(p + Vector2(-canopy * 0.22, -canopy * 0.25), canopy * 0.55, FOREST_CANOPY_LIGHT)
+
+
+func _draw_cluster_lot(center: Vector2, entry: Dictionary, pixels_per_meter: float) -> void:
+	var size_data = entry.get("size", Vector2.ZERO)
+	if typeof(size_data) != TYPE_VECTOR2:
+		return
+	var size: Vector2 = size_data
+	if size.x <= 0.0 or size.y <= 0.0:
+		return
+	var shape := str(entry.get("shape", "rect"))
+	var pad := Vector2(
+		clampf(size.x * 0.24, 4.0, 11.0),
+		clampf(size.y * 0.28, 3.5, 8.0)
+	)
+	if shape == "warehouse":
+		pad = Vector2(
+			clampf(size.x * 0.18, 6.0, 12.0),
+			clampf(size.y * 0.22, 5.0, 10.0)
+		)
+	var lot_size := size + pad
+	var lot_color := Color(0.62, 0.59, 0.52, 0.34)
+	_fill_local_rect(
+		center, Rect2(-lot_size * 0.5, lot_size),
+		float(entry.get("rotation", 0.0)), pixels_per_meter, lot_color
+	)
+
+
+func _draw_cluster_lanes(cell: Vector2i, center: Vector2, pixels_per_meter: float) -> void:
+	var lanes = _building_cluster_lanes.get(cell, [])
+	if typeof(lanes) != TYPE_ARRAY:
+		return
+	for raw_lane in lanes:
+		if typeof(raw_lane) != TYPE_DICTIONARY:
+			continue
+		var lane: Dictionary = raw_lane
+		var local: Vector2 = lane.get("position", Vector2.ZERO)
+		var size_data = lane.get("size", Vector2(180.0, 5.0))
+		if typeof(size_data) != TYPE_VECTOR2:
+			continue
+		var size: Vector2 = size_data
+		var lane_center := center + local * pixels_per_meter
+		var rotation := float(lane.get("rotation", 0.0))
+		var shoulder := Vector2(size.x + 2.4, size.y + 2.0)
+		_fill_local_rect(
+			lane_center, Rect2(-shoulder * 0.5, shoulder), rotation,
+			pixels_per_meter, Color(0.40, 0.39, 0.35, 0.46)
+		)
+		_fill_local_rect(
+			lane_center, Rect2(-size * 0.5, size), rotation,
+			pixels_per_meter, Color(0.31, 0.31, 0.29, 0.56)
+		)
+
+
+func _draw_cluster_building(center: Vector2, entry: Dictionary, pixels_per_meter: float) -> void:
+	var size_data = entry.get("size", Vector2.ZERO)
+	if typeof(size_data) != TYPE_VECTOR2:
+		return
+	var size: Vector2 = size_data
+	if size.x <= 0.0 or size.y <= 0.0:
+		return
+	var geometry := _building_geometry(
+		str(entry.get("shape", "rect")), size.x, size.y,
+		float(entry.get("wing", 0.0))
+	)
+	var roof_color: Color = entry.get("color", BUILDING_ROOF)
+	_draw_building_shape(center, geometry, float(entry.get("rotation", 0.0)), pixels_per_meter, roof_color)
+
+
+func _draw_building_shape(
+	center: Vector2, geometry: Dictionary, rotation: float,
+	pixels_per_meter: float, roof_color: Color
+) -> void:
 	var parts: Array = geometry.get("parts", [])
 	var holes: Array = geometry.get("holes", [])
 	var outlines: Array = geometry.get("outlines", [])
 	var details: Array = geometry.get("details", [])
-	var edge_width := maxf(1.15, pixels_per_meter * 3.2)
-	var detail_width := maxf(0.9, pixels_per_meter * 2.0)
+	var shadow_offset := Vector2(maxf(1.2, pixels_per_meter * 2.0), maxf(1.6, pixels_per_meter * 2.6))
+	var edge_width := maxf(0.65, pixels_per_meter * 0.9)
+	var detail_width := maxf(0.5, pixels_per_meter * 0.65)
+	var detail_color := roof_color.darkened(0.38)
+	detail_color.a = 0.82
 
 	for part in parts:
 		var rect: Rect2 = part
-		_fill_local_rect(center + Vector2(2.5, 3.0), rect, rotation, pixels_per_meter, BUILDING_SHADOW)
+		_fill_local_rect(center + shadow_offset, rect, rotation, pixels_per_meter, BUILDING_SHADOW)
 	for part in parts:
 		var rect: Rect2 = part
 		_fill_local_rect(center, rect, rotation, pixels_per_meter, roof_color)
 	for hole in holes:
 		var rect: Rect2 = hole
 		_fill_local_rect(center, rect, rotation, pixels_per_meter, BUILDING_COURTYARD)
-
 	for detail in details:
 		var local_points: PackedVector2Array = detail
 		var screen_points := PackedVector2Array()
 		for local in local_points:
 			screen_points.append(_local_to_screen(center, local, rotation, pixels_per_meter))
-		draw_polyline(screen_points, roof_color.darkened(0.35), detail_width, true)
-
+		draw_polyline(screen_points, detail_color, detail_width, true)
 	for outline in outlines:
 		var local_points: PackedVector2Array = outline
 		var screen_points := PackedVector2Array()
@@ -578,9 +918,25 @@ func _building_geometry(shape: String, width: float, depth: float, wing: float) 
 					Vector2(-half_width + thickness, half_depth - thickness),
 				]),
 			]
+		"pitched":
+			parts = [outer_rect]
+			outlines = [outer]
+			if half_width >= half_depth:
+				var inset := maxf(minf(half_width * 0.25, 6.0), 0.5)
+				details = [PackedVector2Array([
+					Vector2(-half_width + inset, 0.0),
+					Vector2(half_width - inset, 0.0),
+				])]
+			else:
+				var inset := maxf(minf(half_depth * 0.25, 6.0), 0.5)
+				details = [PackedVector2Array([
+					Vector2(0.0, -half_depth + inset),
+					Vector2(0.0, half_depth - inset),
+				])]
 		"warehouse":
-			var gap := 6.0
+			var gap := clampf(depth * 0.12, 2.0, 4.5)
 			var shed_depth := (depth - gap * 2.0) / 3.0
+			var detail_inset := minf(8.0, width * 0.18)
 			for i in 3:
 				var y0 := -half_depth + float(i) * (shed_depth + gap)
 				var y1 := y0 + shed_depth
@@ -590,8 +946,8 @@ func _building_geometry(shape: String, width: float, depth: float, wing: float) 
 					Vector2(half_width, y1), Vector2(-half_width, y1),
 				]))
 				details.append(PackedVector2Array([
-					Vector2(-half_width + 8.0, (y0 + y1) * 0.5),
-					Vector2(half_width - 8.0, (y0 + y1) * 0.5),
+					Vector2(-half_width + detail_inset, (y0 + y1) * 0.5),
+					Vector2(half_width - detail_inset, (y0 + y1) * 0.5),
 				]))
 		_:
 			parts = [outer_rect]
@@ -663,3 +1019,23 @@ func _draw_grid(origin: Vector2, pixels_per_meter: float, radius_px: float) -> v
 			var outline := PackedVector2Array(corners)
 			outline.append(corners[0])
 			draw_polyline(outline, GRID_LINE, GRID_LINE_WIDTH, true)
+
+## 地图比例尺：以当前六角格 250m 对边距为基准，在底部显示 200m 参照长度。
+func _draw_scale_bar() -> void:
+	if _pixels_per_meter <= 0.0:
+		return
+	var bar_length := 200.0 * _pixels_per_meter
+	if bar_length <= 1.0:
+		return
+	var bar_x := size.x * 0.5 - bar_length * 0.5
+	var bar_y := size.y - 24.0
+	var color := Color(0.08, 0.08, 0.07, 0.82)
+	draw_line(Vector2(bar_x, bar_y), Vector2(bar_x + bar_length, bar_y), color, 2.0, true)
+	draw_line(Vector2(bar_x, bar_y - 6.0), Vector2(bar_x, bar_y + 2.0), color, 2.0, true)
+	draw_line(Vector2(bar_x + bar_length, bar_y - 6.0), Vector2(bar_x + bar_length, bar_y + 2.0), color, 2.0, true)
+	var font := ThemeDB.fallback_font
+	if font != null:
+		draw_string(
+			font, Vector2(bar_x, bar_y - 9.0), "200 m",
+			HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, color
+		)

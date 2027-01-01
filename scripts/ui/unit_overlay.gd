@@ -1227,18 +1227,25 @@ func _draw_terrain_info_card() -> void:
 		var observer_name := ""
 		if observer != null:
 			observer_name = observer.name if not observer.name.is_empty() else observer.id
-		var observer_text := "%s（%s）· 视线能力 %d" % [
+		var observer_text := "%s（%s）· 视线能力 %d · 距离 %d/%d" % [
 			observer_name, HexGrid.format_key(observer_cell), int(los.get("observer_sight", 0)),
+			int(los.get("distance", 0)), int(los.get("sight_range", 0)),
 		]
 		_draw_text(_font_ui, Vector2(left, top + 144.0), "观察者", 9, PANEL_MUTED)
 		_draw_text(_font_ui, Vector2(value_x, top + 144.0), observer_text, 9, PANEL_TEXT)
 		if not visible:
-			var blocker: Vector2i = los.get("blocker", HexGrid.INVALID_CELL)
-			var blocker_text := "%s %s（视线高程 %d）" % [
-				HexGrid.format_key(blocker), _terrain_display_name(blocker), int(los.get("blocker_elevation", 0)),
-			]
-			_draw_text(_font_ui, Vector2(left, top + 160.0), "遮挡", 9, PANEL_MUTED)
-			_draw_text(_font_ui, Vector2(value_x, top + 160.0), blocker_text, 9, PANEL_RED)
+			if str(los.get("reason", "")) == "range":
+				_draw_text(_font_ui, Vector2(left, top + 160.0), "超距", 9, PANEL_MUTED)
+				_draw_text(_font_ui, Vector2(value_x, top + 160.0), "距离 %d 格 · 视野 %d 格" % [
+					int(los.get("distance", 0)), int(los.get("sight_range", 0)),
+				], 9, PANEL_RED)
+			else:
+				var blocker: Vector2i = los.get("blocker", HexGrid.INVALID_CELL)
+				var blocker_text := "%s %s（视线高程 %d）" % [
+					HexGrid.format_key(blocker), _terrain_display_name(blocker), int(los.get("blocker_elevation", 0)),
+				]
+				_draw_text(_font_ui, Vector2(left, top + 160.0), "遮挡", 9, PANEL_MUTED)
+				_draw_text(_font_ui, Vector2(value_x, top + 160.0), blocker_text, 9, PANEL_RED)
 	else:
 		_draw_text(_font_ui, Vector2(left, top + 128.0), "视线", 9, PANEL_MUTED)
 		_draw_text(_font_ui, Vector2(value_x, top + 128.0), "选中单位后点击目标格查看", 9, PANEL_DIM)
