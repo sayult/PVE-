@@ -1,6 +1,6 @@
 # PVE 六角战棋
 
-当前范围：18×14 尖顶六角格地图 + 单位状态生存层 + weapons 数组 + WEGO 回合/路点 + 步兵姿态与行动耗时 + 地形、高程与视线（LOS） + 发现概率（Detection Probability）与敌方单位 + 重构的俯视城镇/建筑剪影 + 顶部指挥条与行动规划界面。
+当前范围：18×14 尖顶六角格地图 + 单位状态生存层 + weapons 数组 + WEGO 回合/路点 + 步兵姿态与行动耗时 + 地形、高程与视线（LOS） + 发现概率/双侧 contact/真值与估计位置分离 + 重构的俯视城镇/建筑剪影 + 顶部指挥条与行动规划界面。
 
 ## 地图
 
@@ -56,12 +56,20 @@
 - 点击另一个单位算子会切换当前选中单位（目标格也切到该单位所在格）；要只取消单位选中，点右侧单位面板右上角 `×`；按 `Esc` 会同时取消单位和目标格。
 - 当前尚未实现：具体单位的最大高程限制、会受单位/装备/高程影响的动态观察距离；基础 3 格的范围接口和数值已预留在 [hex_grid.gd](scripts/core/hex_grid.gd) 的 `LOS_BASE_RANGE` / `sight_range_for()` 中。
 
-## 发现概率（Detection Probability）
+## 发现概率、接触与火力门控
 
-发现概率只负责在执行阶段判断“观察者能否把某个潜在目标从 unknown 推进到更高接触精度”，不负责命中、伤害或移动限制。接触结果用于后续攻击门控；当前版本先把接触状态、位置置信度和不确定半径产出并显示。
+引擎现在区分**权威位置**与**阵营认知**：
 
-- **时间步**：10 分钟回合拆成 10 个 1 分钟时间步。只有执行阶段每跨过 60 秒才对每个跨阵营“观察者 → 潜在目标”对检定一次。`WegoTurn.advance_execution()` 会逐步触发；即使 UI 一次快进到回合末尾，`complete_execution()` 也会补完剩余时间步。
-- **输出**：接触状态 `state`、位置置信度 `position_confidence`、不确定半径 `uncertainty_radius`、不确定半径标签 `uncertainty_label`、最近一次概率与投骰结果；接触状态跨回合保留。
+- `UnitState.true_hex`：引擎权威位置，用于移动/裁决/AI 观察。敌方 true_hex 不直接进入玩家地图绘制、选择或面板。
+- `DetectionSystem.player_contacts`：玩家侧 contact 列表，目标是敌军单位。
+- `DetectionSystem.ai_contacts`：AI 侧 contact 列表，目标是玩家单位。
+- `DetectionSystem.contact_lists["friendly"]` / `["enemy"]` 分别引用上述两份列表；`contacts` 是玩家侧的兼容别名。
+- 每份 contact 只保存 `estimated_hex`（玩家/AI 侧认知使用的估计格）与状态、置信度等，不保存 true_hex。`located` 时 `estimated_hex == true_hex`，由引擎在每次检定后同步。
+- 每个执行时间步，每名观察者仍按“观察者 → 目标”pair 检定一次；但结果合并到观察者阵营对该目标的 side-level contact。多名观察者、多次成功可以提升同一份接触。
+
+### 时间步与公式
+
+- **时间步**：10 分钟回合拆成 10 个 1 分钟时间步。只有执行阶段每跨过 60 秒才对每个跨阵营 pair 检定一次。`WegoTurn.advance_execution()` 会逐步触发；即使 UI 一次快进到回合末尾，`complete_execution()` 也会补完剩余时间步。
 - **单次公式**：
 
 ```text
@@ -76,7 +84,7 @@ p_single = base_detect
 p_single = clamp(p_single, 0.01, 1.0)
 ```
 
-  C 先钳到 0.95，再计算 `1 − C`；p_single 再钳到 `[0.01, 1.0]`。超出观察距离或被 LOS 阻挡时不检定（不掷骰、不改变接触状态），日志中的 p 记为 0，但仍记录 C_raw 和 C_clamped。
+  C 先钳到 0.95，再计算 `1 − C`；p_single 再钳到 `[0.01, 1.0]`。超出观察距离或被 LOS 阻挡时不检定（不掷骰、不改变接触状态），p 记为 0。
 
 ### 默认值
 
@@ -87,31 +95,24 @@ p_single = clamp(p_single, 0.01, 1.0)
 | 主战坦克 `mbt`（armor 默认） | 0.75 | 4 格 | 5 格 |
 | 牵引火炮/重武器 `towed_artillery` | 0.50 | 3 格 | 4 格 |
 
-- `distance_mod`：目标距离 ≤ 50% 观察距离为 1.00；50%–100% 为 0.50；>100% 为 0，直接不检定。目标分类按 `category == "armor"` / `mbt` / `recon_vehicle` 视为车辆，其余按人员处理。
-- `los_mod`：视线中间格逐格检查，取观察者格与目标格中心连线：
-  - 通视无遮挡：1.00；
-  - 每经过 1 个疏林中间格：×0.75（2 个为 0.5625，依此类推）；
-  - 经过密林中间格：0（阻挡，不检定）；
-  - 经过高于观察者的高地/山脊/建筑中间格：0（阻挡，不检定）。
-  - 目标格自己与观察者格为端点，不参与中间格检查；目标所在格地形只进入 C 的 terrain_mod。
-  - 发现概率使用上表的“观察距离”，不受上一节 LOS 卡片基础 3 格显示上限的截断；普通 LOS 卡片仍保持 3 格基础距离。
-- 目标隐蔽值 C 的分项（当前默认值；均可在 `DetectionSystem` 中调整或扩展）：
-  - `base_concealment`：单位可显式填写；默认按 unit_type：步兵班 0.20、侦察车 0.10、主战坦克 0.15、牵引火炮 0.20。
-  - `terrain_mod`：开阔地面/道路 0.00、疏林 +0.20、密林 +0.30、高地 +0.05、建筑格 +0.25；地物隐蔽加值与地形规则叠加后仍受 0.95 上限。
-  - `posture_mod`：目标当前步兵姿态；隐蔽搜索 +0.10、固守/警戒 +0.10、战术移动 0.00、推进 −0.05、急行军 −0.10、突击 −0.10。
+- `distance_mod`：目标距离 ≤ 50% 观察距离为 1.00；50%–100% 为 0.50；>100% 为 0，直接不检定。目标按 `category == "armor"` 或 unit_type `mbt` / `recon_vehicle` 视为车辆。
+- `los_mod`：取观察者格与目标格中心连线，只查中间格：通视 1.00；每经过 1 个疏林中间格 ×0.75；经过密林中间格 0；经过高于观察者的高地/山脊/建筑中间格 0。目标格与观察者格是端点，不参与中间格检查；目标所在格地形只进入 C 的 terrain_mod。
+- 发现概率使用上表的“观察距离”，不受普通 LOS 卡片基础 3 格显示上限的截断；普通 LOS 卡片仍保持 3 格基础距离。
+- 目标隐蔽值 C 的分项（当前默认值；可在 `DetectionSystem` 中调整）：
+  - `base_concealment`：可显式填写；默认步兵班 0.20、侦察车 0.10、主战坦克 0.15、牵引火炮 0.20。
+  - `terrain_mod`：开阔地面/道路 0.00、疏林 +0.20、密林 +0.30、高地 +0.05、建筑格 +0.25。
+  - `posture_mod`：目标当前步兵姿态；隐蔽搜索/固守警戒 +0.10、战术移动 0.00、推进 −0.05、急行军/突击 −0.10。
   - `state_mod`：目标本时间步开火 −0.10，否则移动中 −0.05；被压制（suppression ≥ 25）额外 −0.05；位于载具内 +0.05。
-- `sensor_mod`：首版全部为 1.00；单位可填写 `sensor_mod`。
-- `observer_state_mod`：正常 1.00；被压制（suppression ≥ 25）0.50；疲劳 `spent` 0.50、`tired` 0.75；移动中观察 0.75；静止观察 1.00。多个条件同时存在时按此优先级取一项。
-- `target_state_mod`：本时间步开火 1.50；移动中 1.20；被压制 1.10；静止且未开火 0.80。多个条件同时存在时按此优先级取一项。
+- `sensor_mod` 首版 1.00；`observer_state_mod`：正常 1.00、压制 0.50、fatigue spent 0.50 / tired 0.75、移动观察 0.75、静止 1.00；`target_state_mod`：开火 1.50、移动 1.20、被压制 1.10、静止未开火 0.80。多条件时按上述优先级取一项。
 
-### 接触状态与检定
+### 接触状态与估计位置
 
 ```text
 roll = random(0, 1)
 if roll <= p_single:
     本次可达状态 = 查表(p_single)
     contact.state = max(contact.state, 本次可达状态)
-    更新位置置信度和不确定半径
+    更新位置置信度、不确定半径与 estimated_hex
 ```
 
 | p_single | 本次可达状态 | 不确定半径 | 位置置信度 |
@@ -122,29 +123,36 @@ if roll <= p_single:
 | 0.60–0.80 | identified | ±0–1 格 | 0.75 |
 | 0.80–1.00 | located | 0 格 | 1.00 |
 
-- 检定成功只提升到本次可达状态；状态不会超过 p_single 对应的档位。多次成功可以在更高概率条件下继续升级；检定失败和低档位成功都不会降级，状态跨回合保留。
-- 目标移动、开火或被压制会提高下一时间步的 p_single；`fired_this_step` 字段当前供发现概率读取，尚未接入实际开火系统。
-- 日志：每次 pair 检定都会输出 `[DETECT]` 行，包含 `C_raw`、`C_clamped`、各修正项、`p_single`、roll、成功/失败、可达状态和当前接触状态；同时以字典形式保存在 `DetectionSystem.logs`。
-
-### 验收用敌方单位与 UI
-
-- 新增敌方单位 `enemy_infantry_01`「敌军步兵班」：`side="enemy"`、`unit_type="infantry_squad"`，初始放在 `K10`。友军默认 `side="friendly"`。
-- 敌方算子使用红色兵种条、偏暖色牌面和 `ENEMY` 面板标签；算子下方显示其接触状态徽章（`UNKNOWN` / `SUSPECTED` / `DETECTED` / `IDENTIFIED` / `LOCATED`）。
-- 执行阶段左上角显示「接触 / 发现概率」卡片：每个敌方目标列出当前最佳友军观察者的接触状态、位置置信度、不确定半径、下一次单一检定概率和“本回合累计发现概率约 X%”。累计概率只用于显示：
-
-```text
-剩余步数 n = 本回合剩余时间步
-P_cum = 1 − (1 − p_single)^n
-```
-
-- 敌我接触按 pair 保存在 `WegoTurn.detection`（`DetectionSystem`）中；`get_contact()`、`contacts_for_target()`、`best_contact_for_target()` 可供后续攻击门控使用。
+- 检定成功只提升到本次可达状态；失败或低档位成功不降级；接触状态跨回合保留。目标移动/开火/被压制会提高下一时间步的 p_single。
+- **估计位置生成**：状态升级时，以 `true_hex` 为起点做随机游走，误差半径暂定 suspected 3、detected 2、identified 1、located 0 格。因此 detected 时 true_hex 可能位于估计格附近任意格，也可能落在 ±1 虚线框之外；located 时才强制 `estimated_hex == true_hex`，并且每个时间步同步。
+- **位置置信度说明**：`position_confidence` 仍是表中按接触状态固定的值（detected 即 0.50），并不是“距离越近就连续越高”的测量置信度。附近目标只改善 `distance_mod`；当前数值下，静止且隐蔽的敌军即便相邻，也可能被 0.60 / 0.80 的档位上限挡在 detected，只有目标移动/开火、隐蔽更低或改参数才进 identified / located。标定明细会在 UI 中直接展示 p_single 与可达档位，看到这一点。
+- **地图绘制规则（玩家侧）**：
+  - unknown：不画任何敌军标记。
+  - suspected：只画“?”区域标记和虚线区域框，不画算子，也不能选中为真实单位。
+  - detected / identified：算子画在 `estimated_hex`，周围画虚线框；detected 为 ±1 虚线框，identified 使用收紧到估计格本身的虚线框。true_hex 可能不在框内。
+  - located：`estimated_hex == true_hex`，算子画在真实格，不再画不确定框。
+  - 敌方真实位置、真实路线、敌方命令列表不对玩家显示；锁定确认只列玩家单位。玩家侧单位始终显示自己的真实位置，AI 侧对此另有 contact，不读取玩家侧地图图标。
+- **敌方 AI 的认知**：AI 只通过 `ai_contacts[目标ID]` 认识玩家单位；玩家单位在地图上可见是玩家视角，不是 AI 视角。`WegoTurn.ai_contact_for()` 暴露 AI contact；`WegoTurn.ai_fire_gate(attacker_id, target_id)` 用 AI contact 做门控；`WegoTurn.ai_fire_command(attacker_id, target_id)` 返回门控结果与 `aim_hex`，瞄准格取自 AI contact 的 `estimated_hex`，不读取 `true_hex`。
+- **Fire 门控**（当前无实际战斗/Fire 执行器，门控 API 已就绪，未来 Fire 命令必须走它）：
+  - unknown：不允许开火；
+  - suspected：不能直射，只能压制；
+  - detected / identified：可以直射；
+  - located：直射倍率才为 ×1.0；
+  - `DetectionSystem.fire_gate(side, target_id)` / `WegoTurn.fire_gate_for(attacker_id, target_id)` 支持两侧；AI 入口只读 `ai_contacts`。暂定直射倍率：detected 0.50、identified 0.75、located 1.00（前两档是占位值，等 Fire 规则确定后可调整）。
+- **UI 标定明细**：执行阶段及执行结束后的左上角「接触 / 发现标定」卡片只列出已知接触（suspected+），不泄露 unknown 目标。每条显示目标、状态、观察者、估计格/疑似区域、置信度、不确定半径，并展示：
+  - `C_raw = 基础 + 地形 + 姿态 + 状态 → C_clamped`；
+  - `p = 基础发现 × 距离 × 视线 × (1−C) × 传感器 × 观察者 × 目标 → p_raw → p_single`；
+  - 本步 roll、成功/失败、可达档位与接触状态；
+  - 执行阶段继续显示“本回合累计发现概率约 X%（单次… · 剩余…步）”，`P_cum = 1 − (1 − p_single)^n`，只用于显示，不参与检定。
+- **日志**：每次 pair 检定输出 `[DETECT]`，包含 `C_raw`、`C_clamped`、C 各分项、`base_detect`、距离/视线/传感/观察者/目标修正、`p_raw`、`p_single`、roll、成功/失败、可达状态、接触状态；同时保存在 `DetectionSystem.logs`。
+- **验收敌方**：`enemy_infantry_01` 的 `true_hex` 初始为 `K10`，但在玩家尚未建立 contact 前地图上不出现；发现并升级后，算子出现在 `estimated_hex`，不是 K10 真值。suspected 时只出现“?”区域。
 
 ## 手动单位设置文件
 
 **唯一手动单位设置文件是 [data/units.json](data/units.json)**。游戏启动时由 `UnitRegistry` 读取，修改保存后重新启动游戏生效。文件里可以改：
 
 - `infantry_stances`：步兵姿态的默认值、名称、每格耗时、切换/整备耗时、是否允许移动。
-- `units`：单位名称、兵力、隶属、指挥关系、压制值、识别特征值、载具关联，以及发现概率使用的 `side`、`unit_type`、`fatigue`、`base_concealment`、`base_detect`、`observe_personnel_range`、`observe_vehicle_range`、`sensor_mod`、`fired_this_step`。
+- `units`：单位名称、兵力、隶属、指挥关系、压制值、载具关联，以及发现概率使用的 `side`、`unit_type`、`fatigue`、`base_concealment`、`base_detect`、`observe_personnel_range`、`observe_vehicle_range`、`sensor_mod`、`fired_this_step`。
 - 每个单位的 `weapons`：伤害/压制档位、暴露倍率、开火特征、弹药、展开要求、最低操作人数、优先损毁模块。
 
 步兵姿态设置结构：
@@ -175,6 +183,7 @@ P_cum = 1 − (1 − p_single)^n
 | `id` / `name` | 唯一 ID、名称 |
 | `category` | 兵种类别：`armor` 装甲、`infantry` 步兵 |
 | `side` | `friendly` 友军 / `enemy` 敌军；发现概率只在跨阵营 pair 之间检定 |
+| `true_hex` | 引擎权威位置；只用于裁决、移动和 AI 观察源，玩家侧渲染/选择/火控不得直接读取 |
 | `unit_type` | 观察者类型 `infantry_squad` / `recon_vehicle` / `mbt` / `towed_artillery`，决定基础发现率与默认观察距离 |
 | `fatigue` | `normal` / `tired` / `spent`，用于观察者状态修正 |
 | `base_concealment` | 目标基础隐蔽值；小于 0 时按 unit_type 使用默认值 |
@@ -186,7 +195,6 @@ P_cum = 1 − (1 − p_single)^n
 | `affiliation` | 建制隶属 |
 | `command_parent_id` | 直接上级单位 ID；空字符串表示无上级 |
 | `suppression` | 压制值，0–100 |
-| `battlefield_signature` | 战场识别特征值；UI 按 0–24 低、25–49 中、50–74 高、75+ 极高换算暴露等级 |
 | `in_vehicle` | 是否位于载具内部 |
 | `vehicle_id` | 关联载具的单位 ID；空字符串表示没有关联载具 |
 | `weapons` | 武器数组，条目直接属于单位，不是子单位 |
@@ -200,9 +208,9 @@ var parent := UnitRegistry.command_parent_of("infantry_blank_01")
 
 当前测试数据：
 
-- `armor_blank_01`「空白装甲单位」：40 人，`armor`、`mbt`、`friendly`，45.0 特征值
-- `infantry_blank_01`「空白步兵单位」：12 人，`infantry`、`infantry_squad`、`friendly`，22.0 特征值，关联载具为 `armor_blank_01`
-- `enemy_infantry_01`「敌军步兵班」：10 人，`infantry`、`infantry_squad`、`enemy`，25.0 特征值，初始位置 `K10`；用于发现概率验收
+- `armor_blank_01`「空白装甲单位」：40 人，`armor`、`mbt`、`friendly`
+- `infantry_blank_01`「空白步兵单位」：12 人，`infantry`、`infantry_squad`、`friendly`，关联载具为 `armor_blank_01`
+- `enemy_infantry_01`「敌军步兵班」：10 人，`infantry`、`infantry_squad`、`enemy`，真实位置 `K10`；用于发现概率验收
 
 ## weapons 数组
 
@@ -259,7 +267,7 @@ var parent := UnitRegistry.command_parent_of("infantry_blank_01")
 - 一个回合代表 10 分钟（`TURN_SECONDS = 600.0`）。执行阶段在顶部指挥条显示 00:00–10:00 模拟时间和进度条；当前以 60 倍速播放（真实约 10 秒跑完）。
 - 执行到 10:00 后**停在「执行结束」状态，不自动进入下一回合**：单位位置先更新到本回合实际可达的格子，旧路点/姿态/支援请求暂时保留用于查看，顶部指挥条显示「进入下一回合」。玩家点击后才进入下一回合计划阶段。
 - **跨回合计划保留**：点击进入下一回合时，已经走完的计划部分会清理；因本回合时间限制没有走完的后续路线、剩余路点、这些格上的姿态命令、WEGO 命令和单位结束姿态会保留。单位从本回合结束格继续，下一回合计划阶段会直接显示剩余计划（仍可用虚线显示超出新回合的部分），玩家可继续修改或直接锁定执行，支持连续跨多个回合。因到达路径末端或「固守/警戒」主动停止的计划不保留后续未执行部分，恢复到「待机」；支援请求每回合清空。
-- 只有计划阶段可以修改路点、姿态命令、WEGO 命令、上下车或支援请求；执行阶段和执行结束状态下，右侧单位面板按钮锁定，关闭叉仍可用。
+- 只有计划阶段可以修改路点、姿态命令、上下车或支援请求；执行阶段和执行结束状态下，右侧单位面板按钮锁定，关闭叉仍可用。WEGO 命令按钮已从单位面板移除，路线规划会自动把命令设为移动；待机/防御等内部命令仍保留在锁定确认与时间轴中。
 
 ### 命令类型
 
@@ -315,14 +323,14 @@ var parent := UnitRegistry.command_parent_of("infantry_blank_01")
 
 - 顶部是居中的回合指挥条：圆形回合徽章、阶段名称、计划提示/时间控制、主操作按钮（锁定计划 / 进入下一回合）。
 - 界面参考现代兵棋的硬边卡片布局：面板、按钮、标签全部采用不带倒角的矩形；浅灰中性色半透明面板、深色文字、深橄榄主按钮、黄色选中描边；地图上单位使用卡其色计数牌（兵种色条、APP-6 符号、人数数字）。
-- 选中单位时，右侧显示整列单位面板，顺序为：单位卡头（APP-6 计数牌预览、单位名、兵种标签、唯一 ID、关闭叉）、兵力与状态、WEGO 指令、武器、关联载具、支援请求、行动规划（步兵）、底部操作提示。
+- 选中单位时，右侧显示整列单位面板，顺序为：单位卡头（APP-6 计数牌预览、单位名、兵种标签、唯一 ID、关闭叉）、兵力与状态、武器、关联载具、支援请求、行动规划（步兵）、底部操作提示。单位面板不再显示 WEGO 指令按钮；右键规划路线会自动把该单位设为移动命令。
 - 鼠标悬停在未选中的算子图标上：显示状态生存层详情。
 - 左键点击算子：选中并打开右侧单位面板；点面板右上角「×」或按 `Esc` 取消选中。左键点击地图任意六角格还会在左下角显示地形 / 视线卡；选中单位后点击目标空格会保持选中该单位并显示 LOS，点击其他单位算子才会切换选中单位。卡片右上角「×」关闭卡片，`Esc` 同时关闭卡片并取消选中单位。
-- WEGO 指令按钮横向排布；武器以两行卡片显示名称（弹药、即用/需展开、开火暴露值）；关联载具区提供一键上车/下车；支援请求区提供火炮压制与 CAS 请求。
+- 武器以两行卡片显示名称（弹药、即用/需展开、开火暴露值）；关联载具区提供一键上车/下车；支援请求区提供火炮压制与 CAS 请求。
 - 步兵处于计划阶段时，单位面板内嵌「行动规划」卡片；路线与姿态分标签页显示，互不挤压。
 - 上下车会实际切换单位的 `in_vehicle`；火炮压制请求、CAS 请求仍是可切换的 UI 计划状态，不执行战斗结算。
 
-测试放置：装甲单位从 `J10` 开始，步兵单位从 `K9` 开始，敌军步兵班从 `K10` 开始。位置不属于状态生存层，只是 `main.gd` 中的演示常量。
+测试放置：装甲单位 `true_hex = J10`，步兵单位 `true_hex = K9`，敌军步兵班 `true_hex = K10`。初始值由 `main.gd` 的演示放置写入 `UnitState.true_hex`；玩家地图不绘制敌军真值，只绘制玩家侧 contact 的 `estimated_hex` 或“?”区域。
 
 ## 启动
 

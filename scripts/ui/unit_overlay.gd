@@ -50,8 +50,6 @@ const PERSONNEL_FILL := Color("#3F7F96")
 
 const WEAPON_ROW_HEIGHT := 40.0
 const WEAPON_ROW_GAP := 5.0
-const ORDERS_TOP := 140.0
-const ORDERS_HEIGHT := 28.0
 const MOUNT_TOP := 88.0
 const MOUNT_HEIGHT := 28.0
 const SUPPORT_LABEL_TOP := 128.0
@@ -60,7 +58,6 @@ const SUPPORT_BUTTONS_HEIGHT := 30.0
 const PANEL_CONTENT_TOP := 74.0
 const PANEL_SECTION_GAP := 12.0
 const PANEL_STRENGTH_HEIGHT := 80.0
-const PANEL_WEGO_HEIGHT := 46.0
 const PANEL_WEAPONS_HEADING := 20.0
 const PANEL_VEHICLE_HEIGHT := 110.0
 const PANEL_SUPPORT_HEIGHT := 46.0
@@ -223,6 +220,8 @@ func configure(
 		_units_by_id[unit.id] = unit
 		_personnel_scale[unit.id] = maxf(float(unit.personnel), 1.0)
 	_placements = placements.duplicate()
+	for unit in _units:
+		unit.true_hex = _placements.get(unit.id, HexGrid.INVALID_CELL)
 	_turn = WegoTurn.new()
 	_turn.initialize(_units, UnitRegistry.stance_definitions(), UnitRegistry.default_stance_id(), _terrain_map)
 	_support_requests.clear()
@@ -408,9 +407,9 @@ func _handle_right_click(position: Vector2) -> void:
 	if not _plan_editable():
 		return
 	var unit := _selected_unit()
-	if unit == null:
+	if unit == null or unit.side != "friendly":
 		return
-	if _hud_rect().has_point(position) or _panel_rect(unit).has_point(position) or _top_right_panel_rect().has_point(position) or _terrain_card_rect().has_point(position):
+	if _hud_rect().has_point(position) or _panel_rect(unit).has_point(position) or _top_right_panel_rect().has_point(position) or _terrain_card_rect().has_point(position) or _detection_card_rect().has_point(position):
 		return
 	var cell := _cell_at(position)
 	if cell == HexGrid.INVALID_CELL:
@@ -536,6 +535,9 @@ func _complete_execution() -> void:
 		var final_cell := _final_cell_for(id)
 		if final_cell != HexGrid.INVALID_CELL:
 			_placements[id] = final_cell
+			var unit := _units_by_id.get(id, null) as UnitState
+			if unit != null:
+				unit.true_hex = final_cell
 	if not _turn.complete_execution():
 		return
 	_execution_paused = false
@@ -573,7 +575,7 @@ func _refresh_preview_routes() -> void:
 	if _turn != null and _grid != null and _turn.is_plan_phase():
 		_preview_routes = _turn.preview_routes(_grid, _placements)
 		for unit in _units:
-			if not _turn.supports_stances(unit.id):
+			if unit.side != "friendly" or not _turn.supports_stances(unit.id):
 				continue
 			var route: Array = _preview_routes.get(unit.id, [])
 			_turn.prune_stance_commands(unit.id, route)
@@ -696,15 +698,7 @@ func _activate_button(button_id: String) -> void:
 	if not _plan_editable():
 		return
 
-	if button_id.begins_with("order:"):
-		var order_id := button_id.substr(6)
-		if _turn.set_command(unit.id, order_id):
-			if not WegoTurn.is_movement_command(order_id):
-				_selected_waypoint_unit_id = ""
-				_selected_waypoint_index = -1
-				_edit_mode = "route"
-			_refresh_preview_routes()
-	elif button_id == "mount":
+	if button_id == "mount":
 		if _vehicle_for(unit) != null:
 			unit.in_vehicle = not unit.in_vehicle
 	elif button_id == "artillery":
@@ -784,12 +778,6 @@ func _button_enabled(button_id: String, unit: UnitState) -> bool:
 	return true
 
 
-func _order_for(unit: UnitState) -> String:
-	if _turn == null:
-		return "hold"
-	return _turn.command_of(unit.id)
-
-
 func _support_requested(unit_id: String, kind: String) -> bool:
 	if not _support_requests.has(unit_id):
 		return false
@@ -821,12 +809,28 @@ func _vehicle_for(unit: UnitState) -> UnitState:
 	return UnitRegistry.get_unit(unit.vehicle_id)
 
 
+func _friendly_units() -> Array[UnitState]:
+	var result: Array[UnitState] = []
+	for unit in _units:
+		if unit.side == "friendly":
+			result.append(unit)
+	return result
+
+
+func _player_contact(unit_id: String) -> Dictionary:
+	if _turn == null or _turn.detection == null:
+		return {}
+	return _turn.detection.player_contact(unit_id)
+
+
 func _unit_at(position: Vector2) -> String:
 	if _grid == null or _pixels_per_meter <= 0.0:
 		return ""
 	if not Rect2(Vector2.ZERO, size).has_point(position):
 		return ""
 	for unit in _units:
+		if unit.side != "friendly":
+			continue
 		var rect := _marker_rect(unit.id)
 		if rect.size.x > 0.0 and rect.grow(2.0).has_point(position):
 			return unit.id
@@ -904,7 +908,23 @@ func _unit_world_center(unit_id: String) -> Vector2:
 
 
 func _marker_rect(unit_id: String) -> Rect2:
-	if _grid == null or not _placements.has(unit_id):
+	if _grid == null:
+		return Rect2()
+	var unit := _units_by_id.get(unit_id, null) as UnitState
+	if unit == null:
+		return Rect2()
+	if unit.side == "enemy":
+		# 玩家侧看到的敌方算子只能画在 contact.estimated_hex，且仅 detected+ 才画算子。
+		var contact := _player_contact(unit_id)
+		var state := str(contact.get("state", "unknown"))
+		if state not in ["detected", "identified", "located"]:
+			return Rect2()
+		var cell: Vector2i = contact.get("estimated_hex", HexGrid.INVALID_CELL)
+		if not _grid.in_bounds(cell):
+			return Rect2()
+		var marker_center := _origin + _grid.cell_center_m(cell.x, cell.y) * _pixels_per_meter
+		return Rect2(marker_center - MARKER_SIZE * 0.5, MARKER_SIZE)
+	if not _placements.has(unit_id):
 		return Rect2()
 	var center := _origin + _unit_world_center(unit_id) * _pixels_per_meter
 	return Rect2(center - MARKER_SIZE * 0.5, MARKER_SIZE)
@@ -930,8 +950,6 @@ func _panel_layout(unit: UnitState) -> Dictionary:
 
 	var strength := Rect2(content_x, y, content_width, PANEL_STRENGTH_HEIGHT)
 	y += PANEL_STRENGTH_HEIGHT + PANEL_SECTION_GAP
-	var wego := Rect2(content_x, y, content_width, PANEL_WEGO_HEIGHT)
-	y += PANEL_WEGO_HEIGHT + PANEL_SECTION_GAP
 
 	var row_count := unit.weapons.size()
 	var weapon_content_height := 24.0
@@ -951,7 +969,6 @@ func _panel_layout(unit: UnitState) -> Dictionary:
 		"panel": panel,
 		"content": Rect2(content_x, panel.position.y + PANEL_CONTENT_TOP, content_width, content_height),
 		"strength": strength,
-		"wego": wego,
 		"weapons": weapons,
 		"vehicle": vehicle,
 		"support": support,
@@ -963,19 +980,9 @@ func _button_rects(unit: UnitState) -> Dictionary:
 	var rects: Dictionary = {}
 	var layout := _panel_layout(unit)
 	var panel: Rect2 = layout["panel"]
-	var wego: Rect2 = layout["wego"]
 	var vehicle: Rect2 = layout["vehicle"]
 	var support: Rect2 = layout["support"]
 
-	var order_gap := 5.0
-	var order_count := WegoTurn.COMMAND_DEFS.size()
-	var order_width := (wego.size.x - order_gap * float(order_count - 1)) / float(order_count)
-	for i in range(order_count):
-		var order_id := str(WegoTurn.COMMAND_DEFS[i]["id"])
-		rects["order:" + order_id] = Rect2(
-			wego.position.x + float(i) * (order_width + order_gap),
-			wego.position.y + SECTION_BUTTON_TOP, order_width, SECTION_BUTTON_HEIGHT
-		)
 	rects["mount"] = Rect2(
 		vehicle.position.x, vehicle.position.y + SECTION_BUTTON_TOP + VEHICLE_CARD_HEIGHT + 6.0,
 		vehicle.size.x, SECTION_BUTTON_HEIGHT
@@ -1031,7 +1038,7 @@ func _hud_time_track_rect() -> Rect2:
 
 
 func _modal_rect() -> Rect2:
-	var rows := maxi(_units.size(), 1)
+	var rows := maxi(_friendly_units().size(), 1)
 	var height := MODAL_HEADER_HEIGHT + float(rows) * MODAL_ROW_HEIGHT + MODAL_BOTTOM_HEIGHT
 	var width := minf(MODAL_WIDTH, maxf(560.0, size.x - 60.0))
 	return Rect2((size.x - width) * 0.5, (size.y - height) * 0.5, width, height)
@@ -1193,40 +1200,69 @@ func _draw_selected_hex_highlight() -> void:
 
 
 func _detection_card_entries() -> Array:
-	if _turn == null or _turn.detection == null or not _turn.is_executing():
+	if _turn == null or _turn.detection == null or _turn.is_plan_phase():
 		return []
 	var entries: Array = []
 	var remaining := _turn.detection_remaining_steps()
-	for unit in _units:
-		if unit.side != "enemy":
+	for contact in _turn.detection.player_contacts.values():
+		if int(contact.get("state_index", 0)) <= 0:
 			continue
-		var contact := _turn.detection.best_contact_for_target(unit.id, "friendly")
-		if contact.is_empty():
+		var target := _units_by_id.get(str(contact.get("target_id", "")), null) as UnitState
+		if target == null:
 			continue
-		var observer := _units_by_id.get(str(contact.get("observer_id", "")), null) as UnitState
+		var check: Dictionary = contact.get("last_check", {})
+		if check.is_empty():
+			check = contact.get("last_upgrade_check", {})
+		var observer_id := str(contact.get("last_observer_id", ""))
+		if observer_id.is_empty() and not check.is_empty():
+			observer_id = str(check.get("observer_id", ""))
+		var observer := _units_by_id.get(observer_id, null) as UnitState
 		var preview: Dictionary = {}
-		if observer != null:
-			preview = _turn.next_detection_preview(observer.id, unit.id)
-		var p_single := float(preview.get("p_single", 0.0))
+		if observer != null and _turn.is_executing() and remaining > 0:
+			preview = _turn.detection_preview_for(
+				observer.id, target.id,
+				float(_turn.detection_steps_processed() + 1) * 60.0
+			)
+		var p_single := float(contact.get("last_p_single", 0.0))
+		if not preview.is_empty():
+			p_single = float(preview.get("p_single", 0.0))
+		var cumulative := 0.0
+		if _turn.is_executing() and remaining > 0 and not preview.is_empty():
+			cumulative = _turn.detection.cumulative_probability(p_single, remaining)
 		entries.append({
-			"enemy": unit,
+			"target": target,
 			"contact": contact,
 			"observer": observer,
+			"check": check,
 			"remaining": remaining,
 			"p_single": p_single,
-			"p_cumulative": _turn.detection.cumulative_probability(p_single, remaining),
+			"p_cumulative": cumulative,
+			"has_preview": not preview.is_empty(),
 		})
 		if entries.size() >= 3:
 			break
+	entries.sort_custom(_sort_detection_entries)
+	if entries.size() > 2:
+		entries.resize(2)
 	return entries
+
+
+func _sort_detection_entries(a: Dictionary, b: Dictionary) -> bool:
+	var a_contact: Dictionary = a.get("contact", {})
+	var b_contact: Dictionary = b.get("contact", {})
+	var a_state := int(a_contact.get("state_index", 0))
+	var b_state := int(b_contact.get("state_index", 0))
+	if a_state != b_state:
+		return a_state > b_state
+	return float(a.get("p_single", 0.0)) > float(b.get("p_single", 0.0))
 
 
 func _detection_card_rect() -> Rect2:
 	var entries := _detection_card_entries()
 	if entries.is_empty():
 		return Rect2()
-	var height := 52.0 + 56.0 * float(entries.size())
-	return Rect2(14.0, _hud_rect().end.y + 10.0, 322.0, height)
+	var height := 74.0 + 124.0 * float(entries.size())
+	return Rect2(14.0, _hud_rect().end.y + 10.0, 440.0, height)
 
 
 func _draw_detection_card() -> void:
@@ -1239,45 +1275,206 @@ func _draw_detection_card() -> void:
 	draw_style_box(_panel_style, rect)
 	var left := rect.position.x + 12.0
 	var top := rect.position.y
-	_draw_text(_font_bold, Vector2(left, top + 22.0), "接触 / 发现概率", 11, PANEL_TEXT)
-	_draw_text_right(
-		_font_ui, rect.end.x - 12.0, top + 21.0,
-		"剩余 %d 步" % _turn.detection_remaining_steps(), 9, PANEL_DIM
-	)
+	_draw_text(_font_bold, Vector2(left, top + 22.0), "接触 / 发现标定", 11, PANEL_TEXT)
+	var status_text := "剩余 %d 步" % _turn.detection_remaining_steps()
+	if _turn.is_after_action():
+		status_text = "执行结束"
+	_draw_text_right(_font_ui, rect.end.x - 12.0, top + 21.0, status_text, 9, PANEL_DIM)
 	draw_line(Vector2(left, top + 30.0), Vector2(rect.end.x - 12.0, top + 30.0), PANEL_DIVIDER, 1.0)
 	var content_top := top + 44.0
 	for index in range(entries.size()):
 		var entry: Dictionary = entries[index]
-		var enemy: UnitState = entry.get("enemy", null)
+		var target := entry.get("target", null) as UnitState
 		var contact: Dictionary = entry.get("contact", {})
 		var observer := entry.get("observer", null) as UnitState
-		if enemy == null:
+		var check: Dictionary = entry.get("check", {})
+		if target == null:
 			continue
-		var entry_top := content_top + float(index) * 56.0
+		var entry_top := content_top + float(index) * 124.0
 		var state := str(contact.get("state", "unknown"))
-		_draw_text(_font_bold, Vector2(left, entry_top + 13.0), enemy.name, 10, PANEL_TEXT)
+		var state_color := _contact_state_color(state).darkened(0.35)
+		_draw_text(_font_bold, Vector2(left, entry_top + 13.0), target.name, 10, PANEL_TEXT)
 		_draw_text_right(
 			_font_bold, rect.end.x - 12.0, entry_top + 13.0,
-			DetectionSystem.state_label(state), 9, _contact_state_color(state).darkened(0.35)
+			DetectionSystem.state_label(state), 9, state_color
 		)
+
+		var observer_name := observer.name if observer != null else "未知观察者"
+		var estimated_cell: Vector2i = contact.get("estimated_hex", HexGrid.INVALID_CELL)
+		var position_text := "疑似区域"
+		if state != "suspected" and _grid != null and _grid.in_bounds(estimated_cell):
+			position_text = ("标定格 %s" if state == "located" else "估计格 %s") % HexGrid.format_key(estimated_cell)
 		_draw_text(
-			_font_ui, Vector2(left, entry_top + 30.0),
-			"位置置信 %.2f · 不确定 %s" % [
+			_font_ui, Vector2(left, entry_top + 29.0),
+			"观察者 %s · %s · 置信 %.2f · 不确定 %s" % [
+				observer_name, position_text,
 				float(contact.get("position_confidence", 0.0)),
 				str(contact.get("uncertainty_label", "—")),
 			], 9, PANEL_MUTED
 		)
-		if observer != null:
+
+		if check.is_empty():
+			_draw_text(_font_ui, Vector2(left, entry_top + 45.0), "尚无可用标定明细", 9, PANEL_DIM)
+			continue
+		_draw_text(
+			_font_ui, Vector2(left, entry_top + 45.0),
+			"C_raw %.2f = 基础 %.2f + 地形 %.2f + 姿态 %.2f + 状态 %.2f → C_clamped %.2f" % [
+				float(check.get("c_raw", 0.0)),
+				float(check.get("base_concealment", 0.0)),
+				float(check.get("terrain_mod", 0.0)),
+				float(check.get("posture_mod", 0.0)),
+				float(check.get("state_mod", 0.0)),
+				float(check.get("c_clamped", 0.0)),
+			], 8, PANEL_MUTED
+		)
+		var checked := bool(check.get("checked", false))
+		if checked:
 			_draw_text(
-				_font_ui, Vector2(left, entry_top + 47.0),
-				"%s · 单次 %.0f%% · 本回合累计发现概率约 %.0f%%" % [
-					observer.name,
-					float(entry.get("p_single", 0.0)) * 100.0,
-					float(entry.get("p_cumulative", 0.0)) * 100.0,
-				], 9, PANEL_TEXT
+				_font_ui, Vector2(left, entry_top + 61.0),
+				"p = 基础 %.2f × 距离 %.2f × 视线 %.2f × (1−C %.2f) × 传感 %.2f" % [
+					float(check.get("base_detect", 0.0)), float(check.get("distance_mod", 0.0)),
+					float(check.get("los_mod", 0.0)), float(check.get("c_clamped", 0.0)),
+					float(check.get("sensor_mod", 1.0)),
+				], 8, PANEL_MUTED
+			)
+			_draw_text(
+				_font_ui, Vector2(left, entry_top + 77.0),
+				"    × 观察者 %.2f × 目标 %.2f = p_raw %.4f → p_single %.4f" % [
+					float(check.get("observer_state_mod", 1.0)), float(check.get("target_state_mod", 1.0)),
+					float(check.get("p_single_raw", 0.0)), float(check.get("p_single", 0.0)),
+				], 8, PANEL_MUTED
+			)
+			var reachable := str(check.get("reachable_state", ""))
+			var result_word := "成功" if bool(check.get("success", false)) else "失败"
+			var comparator := "≤" if bool(check.get("success", false)) else ">"
+			_draw_text(
+				_font_ui, Vector2(left, entry_top + 93.0),
+				"检定 roll %.4f %s %.4f → %s · 可达 %s" % [
+					float(check.get("roll", -1.0)), comparator, float(check.get("p_single", 0.0)),
+					result_word, DetectionSystem.state_label(reachable),
+				], 8, PANEL_TEXT
 			)
 		else:
-			_draw_text(_font_ui, Vector2(left, entry_top + 47.0), "暂无可观察单位", 9, PANEL_MUTED)
+			_draw_text(
+				_font_ui, Vector2(left, entry_top + 61.0),
+				"未检定：%s" % _detection_skip_label(str(check.get("skip_reason", ""))),
+				8, PANEL_RED
+			)
+			_draw_text(
+				_font_ui, Vector2(left, entry_top + 77.0),
+				"p = 0（超距或视线被阻挡不掷骰）", 8, PANEL_DIM
+			)
+			_draw_text_right(
+				_font_ui, rect.end.x - 12.0, entry_top + 93.0,
+				"当前接触 %s" % DetectionSystem.state_label(state), 8, PANEL_MUTED
+			)
+		if _turn.is_executing():
+			if bool(entry.get("has_preview", false)) and int(entry.get("remaining", 0)) > 0:
+				_draw_text(
+					_font_ui, Vector2(left, entry_top + 109.0),
+					"本回合累计发现概率约 %.0f%%（单次 %.0f%% · 剩余 %d 步）" % [
+						float(entry.get("p_cumulative", 0.0)) * 100.0,
+						float(entry.get("p_single", 0.0)) * 100.0,
+						int(entry.get("remaining", 0)),
+					], 8, PANEL_ACCENT_BRIGHT
+				)
+			else:
+				_draw_text(_font_ui, Vector2(left, entry_top + 109.0), "本回合累计：暂不可预览", 8, PANEL_DIM)
+		else:
+			_draw_text(_font_ui, Vector2(left, entry_top + 109.0), "上一回合检定明细（执行结束）", 8, PANEL_DIM)
+	_draw_text(
+		_font_ui, Vector2(left, top + 46.0 + 124.0 * float(entries.size())),
+		"置信度按接触档位固定；邻近只改善距离修正，升档需 p_single 达到下一档。", 8, PANEL_DIM
+	)
+
+
+func _detection_skip_label(reason: String) -> String:
+	match reason:
+		"distance":
+			return "超出观察距离"
+		"los_dense_forest":
+			return "密林遮挡"
+		"los_elevation":
+			return "高地/建筑遮挡"
+		"invalid_cell", "invalid_map", "invalid_unit":
+			return "坐标/地图无效"
+		_:
+			return reason if not reason.is_empty() else "未检定"
+
+
+func _cells_within_radius(center: Vector2i, radius: int) -> Array[Vector2i]:
+	var result: Array[Vector2i] = [center]
+	var seen: Dictionary = {center: true}
+	var frontier: Array[Vector2i] = [center]
+	for _depth in range(radius):
+		var next_frontier: Array[Vector2i] = []
+		for cell in frontier:
+			for neighbor in _grid.neighbors(cell):
+				if seen.has(neighbor):
+					continue
+				seen[neighbor] = true
+				result.append(neighbor)
+				next_frontier.append(neighbor)
+		frontier = next_frontier
+	return result
+
+
+func _contact_area_rect(center: Vector2i, radius: int) -> Rect2:
+	var min_x := INF
+	var min_y := INF
+	var max_x := -INF
+	var max_y := -INF
+	for cell in _cells_within_radius(center, radius):
+		var center_m := _grid.cell_center_m(cell.x, cell.y)
+		for corner in _grid.cell_corners(center_m, _grid.circumradius_m):
+			var point := _origin + corner * _pixels_per_meter
+			min_x = minf(min_x, point.x)
+			min_y = minf(min_y, point.y)
+			max_x = maxf(max_x, point.x)
+			max_y = maxf(max_y, point.y)
+	return Rect2(Vector2(min_x, min_y), Vector2(max_x - min_x, max_y - min_y))
+
+
+func _draw_dashed_rect(rect: Rect2, color: Color, width: float = 1.6) -> void:
+	var a := rect.position
+	var b := Vector2(rect.end.x, rect.position.y)
+	var c := rect.end
+	var d := Vector2(rect.position.x, rect.end.y)
+	draw_dashed_line(a, b, color, width, 6.0, true, true)
+	draw_dashed_line(b, c, color, width, 6.0, true, true)
+	draw_dashed_line(c, d, color, width, 6.0, true, true)
+	draw_dashed_line(d, a, color, width, 6.0, true, true)
+
+
+## 玩家侧敌方 contact 的估计区域：suspected 只画“?”，detected/identified 画虚线框。
+func _draw_contact_overlays() -> void:
+	if _turn == null or _turn.detection == null:
+		return
+	for contact in _turn.detection.player_contacts.values():
+		var state := str(contact.get("state", "unknown"))
+		if state not in ["suspected", "detected", "identified"]:
+			continue
+		var cell: Vector2i = contact.get("estimated_hex", HexGrid.INVALID_CELL)
+		if not _grid.in_bounds(cell):
+			continue
+		var state_color := _contact_state_color(state)
+		if state == "suspected":
+			var area := _contact_area_rect(cell, 2)
+			draw_rect(area, Color(state_color, 0.07), true)
+			_draw_dashed_rect(area, Color(state_color, 0.86), 1.7)
+			var center := _cell_screen(cell)
+			_draw_text_centered(
+				_font_bold, Rect2(center - Vector2(34.0, 34.0), Vector2(68.0, 68.0)),
+				"?", 30, Color(state_color, 0.95)
+			)
+		elif state == "detected":
+			var area := _contact_area_rect(cell, 1)
+			draw_rect(area, Color(state_color, 0.06), true)
+			_draw_dashed_rect(area, Color(state_color, 0.90), 1.7)
+		else:
+			# identified 的 ±0–1 用估计格本身的虚线框表示，比 detected 更收紧。
+			var area := _contact_area_rect(cell, 0)
+			_draw_dashed_rect(area.grow(2.0), Color(state_color, 0.95), 1.5)
 
 
 func _draw_terrain_info_card() -> void:
@@ -1354,6 +1551,7 @@ func _draw() -> void:
 	_draw_waypoint_layer()
 	_draw_path_time_labels()
 	_draw_selected_hex_highlight()
+	_draw_contact_overlays()
 	for unit in _units:
 		var rect := _marker_rect(unit.id)
 		if rect.size.x <= 0.0:
@@ -1399,6 +1597,8 @@ func _draw_waypoint_layer() -> void:
 	var ordered_units: Array[UnitState] = []
 	var selected := _selected_unit()
 	for unit in _units:
+		if unit.side != "friendly":
+			continue
 		if selected != null and unit.id == selected.id:
 			continue
 		ordered_units.append(unit)
@@ -1716,7 +1916,7 @@ func _draw_marker(unit: UnitState, rect: Rect2, hovered: bool, selected: bool) -
 func _draw_enemy_contact_badge(unit: UnitState, marker_rect: Rect2) -> void:
 	var state := "unknown"
 	if _turn != null and _turn.detection != null:
-		var contact := _turn.detection.best_contact_for_target(unit.id, "friendly")
+		var contact := _player_contact(unit.id)
 		if not contact.is_empty():
 			state = str(contact.get("state", "unknown"))
 	var state_color := _contact_state_color(state)
@@ -1805,7 +2005,6 @@ func _tooltip_rows(unit: UnitState) -> Array:
 		["隶属", unit.affiliation if not unit.affiliation.is_empty() else "未指定"],
 		["指挥关系", parent_text],
 		["压制值", "%.1f" % unit.suppression],
-		["战场识别特征值", "%.1f" % unit.battlefield_signature],
 		["位于载具内部", "是" if unit.in_vehicle else "否"],
 	]
 	if unit.side == "enemy" and _turn != null and _turn.detection != null:
@@ -1855,7 +2054,6 @@ func _draw_panel(unit: UnitState) -> void:
 	_draw_button(rects["panel_close"], "×", false, _hovered_button_id == "panel_close", false, 15)
 
 	_draw_strength_section(unit, layout["strength"])
-	_draw_orders_section(unit, layout["wego"])
 	_draw_weapons_section(unit, layout["weapons"])
 	_draw_vehicle_section(unit, layout["vehicle"])
 	_draw_support_section(unit, layout["support"])
@@ -1892,39 +2090,8 @@ func _draw_strength_section(unit: UnitState, rect: Rect2) -> void:
 		var tick_x := bar_rect.position.x + bar_rect.size.x * clampf(float(value) / span, 0.0, 1.0)
 		draw_line(Vector2(tick_x, bar_rect.position.y - 3.0), Vector2(tick_x, bar_rect.end.y + 3.0), PANEL_ACCENT, 1.6, true)
 
-	var tile_width := (rect.size.x - 8.0) * 0.5
 	var tile_y := top + 36.0
-	_draw_state_tile(Rect2(x, tile_y, tile_width, 44.0), "压制值", "%.1f" % unit.suppression, PANEL_TEXT)
-	var exposure := _exposure_level(unit.battlefield_signature)
-	var exposure_color: Color = exposure.get("color", PANEL_GREEN)
-	_draw_state_tile(Rect2(x + tile_width + 8.0, tile_y, tile_width, 44.0), "暴露等级", str(exposure.get("label", "低")), exposure_color)
-
-
-func _draw_orders_section(unit: UnitState, rect: Rect2) -> void:
-	var x := rect.position.x
-	var top := rect.position.y
-	_draw_text(_font_bold, Vector2(x, top + 12.0), "WEGO 指令", 10, PANEL_TEXT)
-	var plan_hint := "已锁定"
-	if _turn.is_plan_phase():
-		if _turn.supports_stances(unit.id) and _edit_mode == "stance":
-			plan_hint = "右键模式 · 姿态"
-		else:
-			plan_hint = "右键模式 · 路线"
-	elif _turn.is_executing():
-		plan_hint = "执行中"
-	elif _turn.is_after_action():
-		plan_hint = "执行结束"
-	_draw_text_right(_font_ui, rect.end.x, top + 12.0, plan_hint, 9, PANEL_DIM)
-
-	var rects := _button_rects(unit)
-	var current_order := _order_for(unit)
-	var locked := not _plan_editable()
-	for command in WegoTurn.COMMAND_DEFS:
-		var order_id := str(command["id"])
-		var button_id := "order:" + order_id
-		var button_rect: Rect2 = rects.get(button_id, Rect2())
-		if button_rect.size.x > 0.0:
-			_draw_button(button_rect, str(command["label"]), order_id == current_order, button_id == _hovered_button_id, locked, 10)
+	_draw_state_tile(Rect2(x, tile_y, rect.size.x, 44.0), "压制值", "%.1f" % unit.suppression, PANEL_TEXT)
 
 
 func _min_crew_values(unit: UnitState) -> Array[int]:
@@ -1941,16 +2108,6 @@ func _draw_state_tile(rect: Rect2, caption: String, value: String, value_color: 
 	draw_style_box(_tile_style, rect)
 	_draw_text(_font_ui, Vector2(rect.position.x + 9.0, rect.position.y + 15.0), caption, 9, PANEL_DIM)
 	_draw_text(_font_ui, Vector2(rect.position.x + 9.0, rect.position.y + 35.0), value, 14, value_color)
-
-
-func _exposure_level(signature: float) -> Dictionary:
-	if signature < 25.0:
-		return {"label": "低", "color": PANEL_GREEN}
-	if signature < 50.0:
-		return {"label": "中", "color": PANEL_AMBER}
-	if signature < 75.0:
-		return {"label": "高", "color": Color("#9a5b26")}
-	return {"label": "极高", "color": PANEL_RED}
 
 
 func _draw_weapons_section(unit: UnitState, rect: Rect2) -> void:
@@ -2010,9 +2167,8 @@ func _draw_vehicle_section(unit: UnitState, rect: Rect2) -> void:
 		var vehicle_name := vehicle.name if not vehicle.name.is_empty() else vehicle.id
 		_draw_text(_font_bold, Vector2(x + 10.0, card_rect.position.y + 19.0), vehicle_name, 11, PANEL_TEXT)
 		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 35.0), "压制 %.1f · 兵力 %d 人" % [vehicle.suppression, vehicle.personnel], 9, PANEL_MUTED)
-		var vehicle_exposure := _exposure_level(vehicle.battlefield_signature)
 		var mount_state := "本单位在车内" if unit.in_vehicle else "本单位在车外"
-		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 49.0), "暴露 %s · %s" % [str(vehicle_exposure.get("label", "低")), mount_state], 8, PANEL_MUTED)
+		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 49.0), mount_state, 8, PANEL_MUTED)
 	else:
 		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 24.0), "无关联载具", 11, PANEL_DIM)
 		_draw_text(_font_ui, Vector2(x + 10.0, card_rect.position.y + 42.0), "该单位当前未配属载具", 9, PANEL_DIM)
@@ -2141,8 +2297,9 @@ func _draw_lock_modal() -> void:
 	draw_line(Vector2(x + 20.0, y + 63.0), Vector2(rect.end.x - 20.0, y + 63.0), PANEL_BORDER, 1.0)
 
 	var rows_top := y + MODAL_HEADER_HEIGHT
-	for i in range(_units.size()):
-		var unit := _units[i]
+	var friendly_units := _friendly_units()
+	for i in range(friendly_units.size()):
+		var unit := friendly_units[i]
 		var row_rect := Rect2(x + 20.0, rows_top + float(i) * MODAL_ROW_HEIGHT, rect.size.x - 40.0, MODAL_ROW_CARD_HEIGHT)
 		draw_style_box(_tile_style, row_rect)
 		var name_text := unit.name if not unit.name.is_empty() else "未命名单位"
@@ -2162,7 +2319,7 @@ func _draw_lock_modal() -> void:
 		_draw_text(_font_ui, Vector2(waypoint_x, row_rect.position.y + 15.0), "关键路点", 9, PANEL_DIM)
 		_draw_text(_font_ui, Vector2(waypoint_x, row_rect.position.y + 34.0), _waypoint_summary(unit.id), 10, PANEL_TEXT)
 
-	if _units.is_empty():
+	if friendly_units.is_empty():
 		_draw_text(_font_ui, Vector2(x + 24.0, rows_top + 24.0), "没有可确认的单位", 11, PANEL_MUTED)
 
 	var rects := _modal_button_rects()

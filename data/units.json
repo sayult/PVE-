@@ -59,7 +59,6 @@
       "affiliation": "未指定",
       "command_parent_id": "",
       "suppression": 0.0,
-      "battlefield_signature": 45.0,
       "in_vehicle": false,
       "vehicle_id": "",
       "weapons": [
@@ -125,7 +124,6 @@
       "affiliation": "未指定",
       "command_parent_id": "",
       "suppression": 0.0,
-      "battlefield_signature": 22.0,
       "in_vehicle": false,
       "vehicle_id": "armor_blank_01",
       "weapons": [
@@ -191,7 +189,6 @@
       "affiliation": "敌军",
       "command_parent_id": "",
       "suppression": 0.0,
-      "battlefield_signature": 25.0,
       "in_vehicle": false,
       "vehicle_id": "",
       "weapons": [

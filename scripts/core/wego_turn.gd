@@ -394,6 +394,11 @@ func lock_plan(grid: HexGrid, start_cells: Dictionary) -> bool:
 			timelines[id] = build_infantry_timeline(id, routes[id])
 	_detection_grid = grid
 	_turn_start_cells = start_cells.duplicate()
+	for unit_id in start_cells:
+		var unit := unit_states.get(str(unit_id), null) as UnitState
+		var cell: Vector2i = start_cells[unit_id]
+		if unit != null:
+			unit.true_hex = cell
 	_detection_steps_processed = 0
 	phase = Phase.EXECUTE
 	return true
@@ -417,9 +422,15 @@ func advance_execution(seconds: float) -> void:
 	while _detection_steps_processed < step_limit:
 		_detection_steps_processed += 1
 		var step_seconds := float(_detection_steps_processed) * 60.0
+		var snapshots := execution_snapshots_at(step_seconds)
+		for unit_id in snapshots:
+			var unit := unit_states.get(str(unit_id), null) as UnitState
+			var cell: Vector2i = (snapshots[unit_id] as Dictionary).get("cell", HexGrid.INVALID_CELL)
+			if unit != null and cell != HexGrid.INVALID_CELL:
+				unit.true_hex = cell
 		detection.process_step(
 			turn_number, _detection_steps_processed, step_seconds,
-			_detection_grid, terrain_map, execution_snapshots_at(step_seconds), true
+			_detection_grid, terrain_map, snapshots, true
 		)
 
 
@@ -429,6 +440,42 @@ func detection_steps_processed() -> int:
 
 func detection_remaining_steps() -> int:
 	return maxi(10 - _detection_steps_processed, 0)
+
+
+## 通用 Fire 门控：使用攻击方所属阵营的 contact，而不是任何 true_hex。
+func fire_gate_for(attacker_id: String, target_id: String) -> Dictionary:
+	if detection == null:
+		return {}
+	var attacker := unit_states.get(attacker_id, null) as UnitState
+	if attacker == null:
+		return {}
+	return detection.fire_gate(attacker.side, target_id)
+
+
+## AI 的 Fire 门控入口；只读取 AI 侧 contact。
+func ai_fire_gate(attacker_id: String, target_id: String) -> Dictionary:
+	if detection == null:
+		return {}
+	return detection.ai_fire_gate(attacker_id, target_id)
+
+
+func ai_contact_for(target_id: String) -> Dictionary:
+	if detection == null:
+		return {}
+	return detection.ai_contact(target_id)
+
+
+## AI Fire 命令意图：门控与瞄准格都来自 AI side contact，绝不使用目标的 true_hex。
+## 当前没有实际伤害/Fire 执行器；本方法返回门控结果与 aim_hex 供后续战斗系统消费。
+func ai_fire_command(attacker_id: String, target_id: String) -> Dictionary:
+	var gate := ai_fire_gate(attacker_id, target_id)
+	if gate.is_empty():
+		return {}
+	var contact := ai_contact_for(target_id)
+	gate["attacker_id"] = attacker_id
+	gate["target_id"] = target_id
+	gate["aim_hex"] = contact.get("estimated_hex", HexGrid.INVALID_CELL)
+	return gate
 
 
 ## 当前预览：在 seconds 时刻的观察者/目标状态，不掷骰。

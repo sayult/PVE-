@@ -11,6 +11,9 @@ var name: String = ""
 var category: String = ""
 ## 阵营："friendly" 或 "enemy"；用于发现概率中区分观察者与潜在目标。
 var side: String = "friendly"
+## 引擎权威位置。敌方单位此值属于真值，不得直接用于玩家侧渲染、选择或面板文案；
+## 玩家/AI 显示与火控应使用各自阵营 contact 的 estimated_hex / state。
+var true_hex: Vector2i = HexGrid.INVALID_CELL
 ## 观察者类型，例如 infantry_squad / recon_vehicle / mbt / towed_artillery。
 ## 留空时由 category 推导，决定基础发现率与默认观察距离。
 var unit_type: String = ""
@@ -35,8 +38,6 @@ var affiliation: String = ""
 var command_parent_id: String = ""
 ## 压制值，范围 0–100。
 var suppression: float = 0.0
-## 战场识别特征值；UI 用它换算暴露等级（0–24 低，25–49 中，50–74 高，75+ 极高）。
-var battlefield_signature: float = 0.0
 ## 是否位于载具内部。
 var in_vehicle: bool = false
 ## 关联载具的单位 ID；空字符串表示没有关联载具。
@@ -92,7 +93,6 @@ static func from_dict(data: Dictionary) -> UnitState:
 	unit.affiliation = str(data.get("affiliation", ""))
 	unit.command_parent_id = str(data.get("command_parent_id", ""))
 	unit.suppression = clampf(float(data.get("suppression", 0.0)), 0.0, 100.0)
-	unit.battlefield_signature = float(data.get("battlefield_signature", 0.0))
 	unit.in_vehicle = bool(data.get("in_vehicle", false))
 	unit.vehicle_id = str(data.get("vehicle_id", ""))
 
@@ -124,7 +124,6 @@ func to_dict() -> Dictionary:
 		"affiliation": affiliation,
 		"command_parent_id": command_parent_id,
 		"suppression": suppression,
-		"battlefield_signature": battlefield_signature,
 		"in_vehicle": in_vehicle,
 		"vehicle_id": vehicle_id,
 		"weapons": weapons.duplicate(true),

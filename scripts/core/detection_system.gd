@@ -1,8 +1,9 @@
 class_name DetectionSystem
 extends RefCounted
 ## 发现概率系统（Detection Probability）。
-## 每个执行时间步对每个“观察者 → 敌方潜在目标”对计算一次发现概率和接触状态。
-## 不负责命中、伤害或移动限制；只产出接触状态、位置置信度、不确定半径与日志。
+## 每个执行时间步对每个跨阵营“观察者 → 目标”对检定一次，并把成功合并到观察者阵营的
+## side-level contact（玩家侧 / AI 侧各一份列表）。contact 只持有估计格，不持有 true_hex。
+## 不负责命中、伤害或移动限制；Fire 门控 API 只读取本方 contact。
 
 const BASE_DETECT_BY_TYPE := {
 	"infantry_squad": 0.60,
@@ -66,10 +67,35 @@ const CONTACT_BUCKETS := [
 	},
 ]
 
+## 估计位置随机游走的误差半径。故意允许估计误差大于虚线框半径，
+## 以落实“detected 时 true_hex 可能在框内，也可能在框外”的规则。
+const ESTIMATE_ERROR_RADIUS := {
+	"suspected": 3,
+	"detected": 2,
+	"identified": 1,
+	"located": 0,
+}
+
+const DIRECT_FIRE_STATES := ["detected", "identified", "located"]
+const SUPPRESSION_FIRE_STATES := ["suspected", "detected", "identified", "located"]
+## 直射倍率：只有 located 才获得 1.0；detected / identified 暂为占位阶梯值。
+## 实际的 Fire 战斗系统接入前，可用这些常量或在此调整。
+const DIRECT_FIRE_MULTIPLIER := {
+	"detected": 0.50,
+	"identified": 0.75,
+	"located": 1.0,
+}
+
 var rng := RandomNumberGenerator.new()
-## observer_id -> target_id 的接触字典，也提供 contacts_for_target / best_contact_for_target。
+## 估计位置使用独立随机流，避免改变检定 roll 的随机序列。
+var estimate_rng := RandomNumberGenerator.new()
+## side -> {target_id: contact}。"friendly" 是玩家侧认知，"enemy" 是 AI 侧认知。
+var contact_lists: Dictionary = {}
+var player_contacts: Dictionary = {}
+var ai_contacts: Dictionary = {}
+## 兼容旧代码：等价于玩家侧 contact 列表（敌军目标的玩家侧认知）。
 var contacts: Dictionary = {}
-## 每个 pair 的 key 列表。
+## 每个跨阵营 pair 的 key 列表，仅用于逐 pair 检定。
 var _pair_keys: Array[String] = []
 var _units_by_id: Dictionary = {}
 ## 所有日志（字典化），同时按 verbose_logging 输出到控制台。
@@ -81,8 +107,10 @@ var initialized := false
 func initialize(units: Array) -> void:
 	_units_by_id.clear()
 	_pair_keys.clear()
-	contacts.clear()
 	logs.clear()
+	player_contacts.clear()
+	ai_contacts.clear()
+	contact_lists.clear()
 	for raw in units:
 		if raw is UnitState:
 			var unit: UnitState = raw
@@ -98,11 +126,20 @@ func initialize(units: Array) -> void:
 			if observer.id == target.id or observer.side == target.side:
 				continue
 			var key := pair_key(observer.id, target.id)
-			if contacts.has(key):
-				continue
-			contacts[key] = _new_contact(observer.id, target.id)
-			_pair_keys.append(key)
+			if not _pair_keys.has(key):
+				_pair_keys.append(key)
+	for raw_target in units:
+		if not (raw_target is UnitState):
+			continue
+		var target: UnitState = raw_target
+		if target.side == "enemy":
+			player_contacts[target.id] = _new_contact("friendly", target.id)
+		elif target.side == "friendly":
+			ai_contacts[target.id] = _new_contact("enemy", target.id)
+	contact_lists = {"friendly": player_contacts, "enemy": ai_contacts}
+	contacts = player_contacts
 	rng.randomize()
+	estimate_rng.randomize()
 	initialized = true
 
 
@@ -110,8 +147,38 @@ func pair_key(observer_id: String, target_id: String) -> String:
 	return observer_id + "->" + target_id
 
 
+func contacts_for_side(side: String) -> Dictionary:
+	return contact_lists.get(side, {})
+
+
+## 指定阵营对指定目标的 contact。玩家侧传 "friendly"，AI 侧传 "enemy"。
+func contact_for(side: String, target_id: String) -> Dictionary:
+	return contacts_for_side(side).get(target_id, {})
+
+
+func player_contact(target_id: String) -> Dictionary:
+	return contact_for("friendly", target_id)
+
+
+func ai_contact(target_id: String) -> Dictionary:
+	return contact_for("enemy", target_id)
+
+
+func all_contacts() -> Array:
+	var result: Array = []
+	for side in ["friendly", "enemy"]:
+		var side_contacts: Dictionary = contact_lists.get(side, {})
+		for contact in side_contacts.values():
+			result.append(contact)
+	return result
+
+
+## 兼容旧接口：由观察者所属阵营解析到该阵营对目标的 contact。
 func get_contact(observer_id: String, target_id: String) -> Dictionary:
-	return contacts.get(pair_key(observer_id, target_id), {})
+	var observer := _units_by_id.get(observer_id, null) as UnitState
+	if observer == null:
+		return {}
+	return contact_for(observer.side, target_id)
 
 
 func contact_state_for(observer_id: String, target_id: String) -> String:
@@ -120,35 +187,49 @@ func contact_state_for(observer_id: String, target_id: String) -> String:
 
 
 func contacts_for_target(target_id: String, observer_side: String = "friendly") -> Array:
-	var result: Array = []
-	for key in _pair_keys:
-		var contact: Dictionary = contacts.get(key, {})
-		if str(contact.get("target_id", "")) != target_id:
-			continue
-		var observer := _units_by_id.get(str(contact.get("observer_id", "")), null) as UnitState
-		if observer == null or observer.side != observer_side:
-			continue
-		result.append(contact)
-	return result
+	var contact := contact_for(observer_side, target_id)
+	return [contact] if not contact.is_empty() else []
 
 
 func best_contact_for_target(target_id: String, observer_side: String = "friendly") -> Dictionary:
-	var best: Dictionary = {}
-	var best_state := -1
-	var best_confidence := -1.0
-	var best_p := -1.0
-	for contact in contacts_for_target(target_id, observer_side):
-		var state_index := int(contact.get("state_index", 0))
-		var confidence := float(contact.get("position_confidence", 0.0))
-		var p_single := float(contact.get("last_p_single", 0.0))
-		if state_index > best_state \
-			or (state_index == best_state and confidence > best_confidence) \
-			or (state_index == best_state and confidence == best_confidence and p_single > best_p):
-			best = contact
-			best_state = state_index
-			best_confidence = confidence
-			best_p = p_single
-	return best
+	return contact_for(observer_side, target_id)
+
+
+## Fire 门控：直接使用指定阵营 contact，不读取目标 true_hex。
+## detected+ 允许直射；suspected 只允许压制；located 的直射倍率为 1.0。
+func fire_gate(side: String, target_id: String) -> Dictionary:
+	var contact := contact_for(side, target_id)
+	var state := str(contact.get("state", "unknown"))
+	var can_direct := state in DIRECT_FIRE_STATES
+	var can_suppress := state in SUPPRESSION_FIRE_STATES
+	var mode := "none"
+	if can_direct:
+		mode = "direct"
+	elif can_suppress:
+		mode = "suppression"
+	var multiplier := float(DIRECT_FIRE_MULTIPLIER.get(state, 0.0)) if can_direct else 0.0
+	return {
+		"side": side,
+		"target_id": target_id,
+		"contact_state": state,
+		"state": state,
+		"allowed": can_direct or can_suppress,
+		"can_direct_fire": can_direct,
+		"can_suppress": can_suppress,
+		"mode": mode,
+		"fire_multiplier": multiplier,
+		"multiplier": multiplier,
+		"aim_hex": contact.get("estimated_hex", HexGrid.INVALID_CELL),
+		"contact": contact,
+	}
+
+
+## AI 的 Fire 门控入口：必须用敌方（AI 侧）对玩家目标的 contact。
+func ai_fire_gate(attacker_id: String, target_id: String) -> Dictionary:
+	var attacker := _units_by_id.get(attacker_id, null) as UnitState
+	if attacker == null or attacker.side != "enemy":
+		return {}
+	return fire_gate("enemy", target_id)
 
 
 ## 单个 pair 的概率计算（不掷骰、不改接触状态），供正式检定和 UI 预览共用。
@@ -379,7 +460,7 @@ func cumulative_probability(p_single: float, remaining_steps: int) -> float:
 	return 1.0 - pow(1.0 - p, float(remaining_steps))
 
 
-## 执行一个时间步：对每个跨阵营 pair 检定一次。
+## 执行一个时间步：对每个跨阵营 pair 检定一次，并把结果合并到观察者阵营的 side-level contact。
 func process_step(
 	turn_number: int,
 	step_index: int,
@@ -390,13 +471,19 @@ func process_step(
 	write_log: bool = true
 ) -> Array:
 	var results: Array = []
+	var best_checks: Dictionary = {}
 	for key in _pair_keys:
-		var contact: Dictionary = contacts.get(key, {})
-		if contact.is_empty():
+		var arrow := key.find("->")
+		if arrow < 0:
 			continue
-		var observer := _units_by_id.get(str(contact.get("observer_id", "")), null) as UnitState
-		var target := _units_by_id.get(str(contact.get("target_id", "")), null) as UnitState
+		var observer_id := key.substr(0, arrow)
+		var target_id := key.substr(arrow + 2)
+		var observer := _units_by_id.get(observer_id, null) as UnitState
+		var target := _units_by_id.get(target_id, null) as UnitState
 		if observer == null or target == null:
+			continue
+		var observer_contact := contact_for(observer.side, target.id)
+		if observer_contact.is_empty():
 			continue
 		var observer_snap: Dictionary = snapshots.get(observer.id, {})
 		var target_snap: Dictionary = snapshots.get(target.id, {})
@@ -416,37 +503,21 @@ func process_step(
 		var success := false
 		var reachable_state := ""
 		var state_upgraded := false
+		var reachable_index := -1
 		if bool(evaluated.get("checked", false)):
 			roll = rng.randf()
 			success = roll <= p_single
-			var reachable_index := state_index_for_p(p_single)
+			reachable_index = state_index_for_p(p_single)
 			reachable_state = str(CONTACT_BUCKETS[reachable_index].get("state", "unknown"))
-			if success and reachable_index > int(contact.get("state_index", 0)):
-				_apply_contact_bucket(contact, reachable_index)
+			if success and reachable_index > int(observer_contact.get("state_index", 0)):
+				_apply_contact_bucket(observer_contact, reachable_index, target_cell, grid)
 				state_upgraded = true
-
-		contact["last_p_single"] = p_single
-		contact["last_c_raw"] = float(evaluated.get("c_raw", 0.0))
-		contact["last_c_clamped"] = float(evaluated.get("c_clamped", 0.0))
-		contact["last_base_detect"] = float(evaluated.get("base_detect", 0.0))
-		contact["last_distance_mod"] = float(evaluated.get("distance_mod", 0.0))
-		contact["last_los_mod"] = float(evaluated.get("los_mod", 0.0))
-		contact["last_sensor_mod"] = float(evaluated.get("sensor_mod", 1.0))
-		contact["last_observer_state_mod"] = float(evaluated.get("observer_state_mod", 1.0))
-		contact["last_target_state_mod"] = float(evaluated.get("target_state_mod", 1.0))
-		contact["last_skip_reason"] = str(evaluated.get("skip_reason", ""))
-		contact["last_distance"] = int(evaluated.get("distance", 0))
-		contact["last_observe_range"] = float(evaluated.get("observe_range", 0.0))
-		contact["last_roll"] = roll
-		contact["last_success"] = success
-		contact["last_reachable_state"] = reachable_state
-		contact["last_step"] = step_index
-		contact["last_turn"] = turn_number
-		contact["last_time_seconds"] = time_seconds
-		contact["last_state_upgraded"] = state_upgraded
+				observer_contact["success_count"] = int(observer_contact.get("success_count", 0)) + 1
+				observer_contact["last_upgrade_observer_id"] = observer.id
 
 		var record := evaluated.duplicate(true)
 		record["observer_id"] = observer.id
+		record["observer_side"] = observer.side
 		record["target_id"] = target.id
 		record["turn"] = turn_number
 		record["step"] = step_index
@@ -454,22 +525,91 @@ func process_step(
 		record["roll"] = roll
 		record["success"] = success
 		record["reachable_state"] = reachable_state
+		record["contact_state"] = str(observer_contact.get("state", "unknown"))
+		record["state_index"] = int(observer_contact.get("state_index", 0))
+		record["position_confidence"] = float(observer_contact.get("position_confidence", 0.0))
+		record["uncertainty_radius"] = float(observer_contact.get("uncertainty_radius", -1.0))
+		record["uncertainty_label"] = str(observer_contact.get("uncertainty_label", "—"))
+		record["estimated_hex"] = observer_contact.get("estimated_hex", HexGrid.INVALID_CELL)
+		record["state_upgraded"] = state_upgraded
+		results.append(record)
+		logs.append(record)
+		if state_upgraded:
+			observer_contact["last_upgrade_check"] = record.duplicate(true)
+		if write_log:
+			_log_record(record)
+
+		var side_key := observer.side + "|" + target.id
+		if not best_checks.has(side_key) or _is_better_check(record, best_checks[side_key]):
+			best_checks[side_key] = record
+
+	# located 必须始终等于真实格；即使本时间步没有新的成功检定，也要同步。
+	for side in ["friendly", "enemy"]:
+		var side_contacts: Dictionary = contacts_for_side(side)
+		for contact in side_contacts.values():
+			if str(contact.get("state", "")) != "located":
+				continue
+			var target_id := str(contact.get("target_id", ""))
+			var target_snap: Dictionary = snapshots.get(target_id, {})
+			var target_cell: Vector2i = target_snap.get("cell", HexGrid.INVALID_CELL)
+			if target_cell != HexGrid.INVALID_CELL:
+				contact["estimated_hex"] = target_cell
+
+	# 每个 side → target 取本时间步概率最高的一次检定作为 UI 标定明细。
+	for side_key in best_checks:
+		var record: Dictionary = best_checks[side_key]
+		var side := str(record.get("observer_side", "friendly"))
+		var target_id := str(record.get("target_id", ""))
+		var contact := contact_for(side, target_id)
+		if contact.is_empty():
+			continue
 		record["contact_state"] = str(contact.get("state", "unknown"))
 		record["state_index"] = int(contact.get("state_index", 0))
 		record["position_confidence"] = float(contact.get("position_confidence", 0.0))
 		record["uncertainty_radius"] = float(contact.get("uncertainty_radius", -1.0))
 		record["uncertainty_label"] = str(contact.get("uncertainty_label", "—"))
-		record["state_upgraded"] = state_upgraded
-		results.append(record)
-		logs.append(record)
-		if write_log:
-			_log_record(record)
+		record["estimated_hex"] = contact.get("estimated_hex", HexGrid.INVALID_CELL)
+		contact["last_check"] = record.duplicate(true)
+		contact["last_observer_id"] = str(record.get("observer_id", ""))
+		contact["last_step"] = int(record.get("step", step_index))
+		contact["last_turn"] = int(record.get("turn", turn_number))
+		contact["last_time_seconds"] = float(record.get("time_seconds", time_seconds))
+		contact["last_p_single"] = float(record.get("p_single", 0.0))
+		contact["last_c_raw"] = float(record.get("c_raw", 0.0))
+		contact["last_c_clamped"] = float(record.get("c_clamped", 0.0))
+		contact["last_base_detect"] = float(record.get("base_detect", 0.0))
+		contact["last_distance_mod"] = float(record.get("distance_mod", 0.0))
+		contact["last_los_mod"] = float(record.get("los_mod", 0.0))
+		contact["last_sensor_mod"] = float(record.get("sensor_mod", 1.0))
+		contact["last_observer_state_mod"] = float(record.get("observer_state_mod", 1.0))
+		contact["last_target_state_mod"] = float(record.get("target_state_mod", 1.0))
+		contact["last_skip_reason"] = str(record.get("skip_reason", ""))
+		contact["last_distance"] = int(record.get("distance", 0))
+		contact["last_observe_range"] = float(record.get("observe_range", 0.0))
+		contact["last_roll"] = float(record.get("roll", -1.0))
+		contact["last_success"] = bool(record.get("success", false))
+		contact["last_reachable_state"] = str(record.get("reachable_state", ""))
+		contact["last_state_upgraded"] = bool(record.get("state_upgraded", false))
 	return results
 
 
-func _new_contact(observer_id: String, target_id: String) -> Dictionary:
+func _is_better_check(candidate: Dictionary, current: Dictionary) -> bool:
+	var candidate_checked := bool(candidate.get("checked", false))
+	var current_checked := bool(current.get("checked", false))
+	if candidate_checked != current_checked:
+		return candidate_checked
+	var candidate_p := float(candidate.get("p_single", 0.0))
+	var current_p := float(current.get("p_single", 0.0))
+	if not is_equal_approx(candidate_p, current_p):
+		return candidate_p > current_p
+	if bool(candidate.get("success", false)) != bool(current.get("success", false)):
+		return bool(candidate.get("success", false))
+	return false
+
+
+func _new_contact(side: String, target_id: String) -> Dictionary:
 	return {
-		"observer_id": observer_id,
+		"side": side,
 		"target_id": target_id,
 		"state": "unknown",
 		"state_index": 0,
@@ -477,6 +617,15 @@ func _new_contact(observer_id: String, target_id: String) -> Dictionary:
 		"uncertainty_radius": -1.0,
 		"uncertainty_radius_min": -1.0,
 		"uncertainty_label": "—",
+		## 玩家/AI 地图与火控使用的估计格；不是 true_hex。
+		"estimated_hex": HexGrid.INVALID_CELL,
+		## 本时间步中该侧概率最高的一次检定，供 UI 显示标定明细。
+		"last_check": {},
+		"last_observer_id": "",
+		## 最后一次使接触状态升级的检定。
+		"last_upgrade_check": {},
+		"last_upgrade_observer_id": "",
+		"success_count": 0,
 		"last_p_single": 0.0,
 		"last_c_raw": 0.0,
 		"last_c_clamped": 0.0,
@@ -499,14 +648,37 @@ func _new_contact(observer_id: String, target_id: String) -> Dictionary:
 	}
 
 
-func _apply_contact_bucket(contact: Dictionary, bucket_index: int) -> void:
-	var bucket: Dictionary = CONTACT_BUCKETS[clampi(bucket_index, 0, CONTACT_BUCKETS.size() - 1)]
-	contact["state"] = str(bucket.get("state", "unknown"))
-	contact["state_index"] = clampi(bucket_index, 0, CONTACT_BUCKETS.size() - 1)
+func _apply_contact_bucket(
+	contact: Dictionary,
+	bucket_index: int,
+	true_cell: Vector2i,
+	grid: HexGrid
+) -> void:
+	var index := clampi(bucket_index, 0, CONTACT_BUCKETS.size() - 1)
+	var bucket: Dictionary = CONTACT_BUCKETS[index]
+	var new_state := str(bucket.get("state", "unknown"))
+	contact["state"] = new_state
+	contact["state_index"] = index
 	contact["position_confidence"] = float(bucket.get("confidence", 0.0))
 	contact["uncertainty_radius"] = float(bucket.get("radius", -1.0))
 	contact["uncertainty_radius_min"] = float(bucket.get("radius_min", -1.0))
 	contact["uncertainty_label"] = str(bucket.get("radius_label", "—"))
+	contact["estimated_hex"] = _estimate_hex(grid, true_cell, new_state)
+
+
+## 以 true_hex 为中心做随机游走，生成由该 contact 持有的估计位置。
+## 误差半径故意大于 UI 虚线框；所以 true_hex 可能落在框内任意格，也可能在框外。
+func _estimate_hex(grid: HexGrid, true_cell: Vector2i, state: String) -> Vector2i:
+	var radius := int(ESTIMATE_ERROR_RADIUS.get(state, 0))
+	if grid == null or radius <= 0 or not grid.in_bounds(true_cell):
+		return true_cell
+	var cell := true_cell
+	for _step in range(radius):
+		var choices := grid.neighbors(cell)
+		if choices.is_empty():
+			break
+		cell = choices[estimate_rng.randi_range(0, choices.size() - 1)]
+	return cell
 
 
 func _log_record(record: Dictionary) -> void:
@@ -517,13 +689,16 @@ func _log_record(record: Dictionary) -> void:
 	var contact_state := str(record.get("contact_state", "unknown"))
 	var c_raw := float(record.get("c_raw", 0.0))
 	var c_clamped := float(record.get("c_clamped", 0.0))
-	var line := "[DETECT] turn=%d step=%d t=%ds %s -> %s C_raw=%.4f C_clamped=%.4f base_detect=%.2f dist_mod=%.2f los_mod=%.2f sensor=%.2f obs_state=%.2f tgt_state=%.2f p=%.4f" % [
+	var line := "[DETECT] turn=%d step=%d t=%ds side=%s %s -> %s C_raw=%.4f C_clamped=%.4f [base=%.2f terrain=%.2f posture=%.2f state=%.2f] base_detect=%.2f dist_mod=%.2f los_mod=%.2f sensor=%.2f obs_state=%.2f tgt_state=%.2f p_raw=%.4f p=%.4f" % [
 		int(record.get("turn", 0)), int(record.get("step", 0)), int(record.get("time_seconds", 0.0)),
-		observer_id, target_id, c_raw, c_clamped,
+		str(record.get("observer_side", "")), observer_id, target_id,
+		c_raw, c_clamped,
+		float(record.get("base_concealment", 0.0)), float(record.get("terrain_mod", 0.0)),
+		float(record.get("posture_mod", 0.0)), float(record.get("state_mod", 0.0)),
 		float(record.get("base_detect", 0.0)), float(record.get("distance_mod", 0.0)),
 		float(record.get("los_mod", 0.0)), float(record.get("sensor_mod", 1.0)),
 		float(record.get("observer_state_mod", 1.0)), float(record.get("target_state_mod", 1.0)),
-		p_single,
+		float(record.get("p_single_raw", 0.0)), p_single,
 	]
 	if checked:
 		line += " roll=%.4f success=%s reachable=%s contact=%s conf=%.2f radius=%s" % [
