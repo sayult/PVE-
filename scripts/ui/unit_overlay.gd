@@ -1202,6 +1202,9 @@ func _draw_selected_hex_highlight() -> void:
 func _detection_card_entries() -> Array:
 	if _turn == null or _turn.detection == null or _turn.is_plan_phase():
 		return []
+	var selected := _selected_unit()
+	if selected == null or selected.side != "friendly":
+		return []
 	var entries: Array = []
 	var remaining := _turn.detection_remaining_steps()
 	for contact in _turn.detection.player_contacts.values():
@@ -1210,20 +1213,16 @@ func _detection_card_entries() -> Array:
 		var target := _units_by_id.get(str(contact.get("target_id", "")), null) as UnitState
 		if target == null:
 			continue
-		var check: Dictionary = contact.get("last_check", {})
-		if check.is_empty():
-			check = contact.get("last_upgrade_check", {})
-		var observer_id := str(contact.get("last_observer_id", ""))
-		if observer_id.is_empty() and not check.is_empty():
-			observer_id = str(check.get("observer_id", ""))
-		var observer := _units_by_id.get(observer_id, null) as UnitState
+		# 标定明细必须来自当前选中的观察者，而不是“最佳观察者”。
+		var checks: Dictionary = contact.get("observer_checks", {})
+		var check: Dictionary = checks.get(selected.id, {})
 		var preview: Dictionary = {}
-		if observer != null and _turn.is_executing() and remaining > 0:
+		if _turn.is_executing() and remaining > 0:
 			preview = _turn.detection_preview_for(
-				observer.id, target.id,
+				selected.id, target.id,
 				float(_turn.detection_steps_processed() + 1) * 60.0
 			)
-		var p_single := float(contact.get("last_p_single", 0.0))
+		var p_single := float(check.get("p_single", 0.0))
 		if not preview.is_empty():
 			p_single = float(preview.get("p_single", 0.0))
 		var cumulative := 0.0
@@ -1232,15 +1231,13 @@ func _detection_card_entries() -> Array:
 		entries.append({
 			"target": target,
 			"contact": contact,
-			"observer": observer,
+			"observer": selected,
 			"check": check,
 			"remaining": remaining,
 			"p_single": p_single,
 			"p_cumulative": cumulative,
 			"has_preview": not preview.is_empty(),
 		})
-		if entries.size() >= 3:
-			break
 	entries.sort_custom(_sort_detection_entries)
 	if entries.size() > 2:
 		entries.resize(2)
@@ -1262,7 +1259,7 @@ func _detection_card_rect() -> Rect2:
 	if entries.is_empty():
 		return Rect2()
 	var height := 74.0 + 124.0 * float(entries.size())
-	return Rect2(14.0, _hud_rect().end.y + 10.0, 440.0, height)
+	return Rect2(14.0, _hud_rect().end.y + 10.0, 460.0, height)
 
 
 func _draw_detection_card() -> void:
@@ -1276,9 +1273,11 @@ func _draw_detection_card() -> void:
 	var left := rect.position.x + 12.0
 	var top := rect.position.y
 	_draw_text(_font_bold, Vector2(left, top + 22.0), "接触 / 发现标定", 11, PANEL_TEXT)
-	var status_text := "剩余 %d 步" % _turn.detection_remaining_steps()
+	var selected_observer := _selected_unit()
+	var observer_label := selected_observer.name if selected_observer != null else "未选择"
+	var status_text := "观察 %s · 剩余 %d 步" % [observer_label, _turn.detection_remaining_steps()]
 	if _turn.is_after_action():
-		status_text = "执行结束"
+		status_text = "观察 %s · 执行结束" % observer_label
 	_draw_text_right(_font_ui, rect.end.x - 12.0, top + 21.0, status_text, 9, PANEL_DIM)
 	draw_line(Vector2(left, top + 30.0), Vector2(rect.end.x - 12.0, top + 30.0), PANEL_DIVIDER, 1.0)
 	var content_top := top + 44.0
@@ -1314,11 +1313,11 @@ func _draw_detection_card() -> void:
 		)
 
 		if check.is_empty():
-			_draw_text(_font_ui, Vector2(left, entry_top + 45.0), "尚无可用标定明细", 9, PANEL_DIM)
+			_draw_text(_font_ui, Vector2(left, entry_top + 45.0), "该观察者尚无比对记录", 9, PANEL_DIM)
 			continue
 		_draw_text(
 			_font_ui, Vector2(left, entry_top + 45.0),
-			"C_raw %.2f = 基础 %.2f + 地形 %.2f + 姿态 %.2f + 状态 %.2f → C_clamped %.2f" % [
+			"C_raw %.2f = 目标基础隐蔽 %.2f + 地形 %.2f + 姿态 %.2f + 状态 %.2f → C_clamped %.2f" % [
 				float(check.get("c_raw", 0.0)),
 				float(check.get("base_concealment", 0.0)),
 				float(check.get("terrain_mod", 0.0)),
@@ -1331,7 +1330,7 @@ func _draw_detection_card() -> void:
 		if checked:
 			_draw_text(
 				_font_ui, Vector2(left, entry_top + 61.0),
-				"p = 基础 %.2f × 距离 %.2f × 视线 %.2f × (1−C %.2f) × 传感 %.2f" % [
+				"p = 观察基础 %.2f × 距离 %.2f × 视线 %.2f × (1−C %.2f) × 传感 %.2f" % [
 					float(check.get("base_detect", 0.0)), float(check.get("distance_mod", 0.0)),
 					float(check.get("los_mod", 0.0)), float(check.get("c_clamped", 0.0)),
 					float(check.get("sensor_mod", 1.0)),
@@ -1349,7 +1348,7 @@ func _draw_detection_card() -> void:
 			var comparator := "≤" if bool(check.get("success", false)) else ">"
 			_draw_text(
 				_font_ui, Vector2(left, entry_top + 93.0),
-				"检定 roll %.4f %s %.4f → %s · 可达 %s" % [
+				"检定 roll %.4f %s %.4f → %s · 本次可达 %s" % [
 					float(check.get("roll", -1.0)), comparator, float(check.get("p_single", 0.0)),
 					result_word, DetectionSystem.state_label(reachable),
 				], 8, PANEL_TEXT

@@ -19,11 +19,13 @@ const OBSERVE_RANGES_BY_TYPE := {
 	"towed_artillery": {"personnel": 3.0, "vehicle": 4.0},
 }
 
+## 被观察单位类型对应的基础隐蔽值（C 的 base_concealment）。
+## 注意：base_detect 的表按观察者类型；base_concealment 的表按被观察单位类型。
 const BASE_CONCEALMENT_BY_TYPE := {
-	"infantry_squad": 0.20,
-	"recon_vehicle": 0.10,
-	"mbt": 0.15,
-	"towed_artillery": 0.20,
+	"infantry_squad": 0.60,
+	"recon_vehicle": 0.80,
+	"mbt": 0.75,
+	"towed_artillery": 0.50,
 }
 
 ## 目标姿态的隐蔽加值（分项加法）。
@@ -360,7 +362,7 @@ func base_concealment_for(target: UnitState) -> float:
 		return 0.0
 	if target.base_concealment >= 0.0:
 		return target.base_concealment
-	return float(BASE_CONCEALMENT_BY_TYPE.get(target.unit_type, 0.20))
+	return float(BASE_CONCEALMENT_BY_TYPE.get(target.unit_type, 0.60))
 
 
 func observe_range_for(observer: UnitState, target: UnitState) -> float:
@@ -532,6 +534,7 @@ func process_step(
 		record["uncertainty_label"] = str(observer_contact.get("uncertainty_label", "—"))
 		record["estimated_hex"] = observer_contact.get("estimated_hex", HexGrid.INVALID_CELL)
 		record["state_upgraded"] = state_upgraded
+		observer_contact["observer_checks"][observer.id] = record.duplicate(true)
 		results.append(record)
 		logs.append(record)
 		if state_upgraded:
@@ -619,9 +622,11 @@ func _new_contact(side: String, target_id: String) -> Dictionary:
 		"uncertainty_label": "—",
 		## 玩家/AI 地图与火控使用的估计格；不是 true_hex。
 		"estimated_hex": HexGrid.INVALID_CELL,
-		## 本时间步中该侧概率最高的一次检定，供 UI 显示标定明细。
+		## 本时间步中该侧概率最高的一次检定（兼容/汇总用）。
 		"last_check": {},
 		"last_observer_id": "",
+		## observer_id -> 该观察者最近一次检定记录，供“选中观察者”标定卡读取。
+		"observer_checks": {},
 		## 最后一次使接触状态升级的检定。
 		"last_upgrade_check": {},
 		"last_upgrade_observer_id": "",
