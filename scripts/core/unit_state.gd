@@ -9,6 +9,24 @@ var id: String = ""
 var name: String = ""
 ## 兵种类别，例如 "armor"、"infantry"、"artillery"。
 var category: String = ""
+## 阵营："friendly" 或 "enemy"；用于发现概率中区分观察者与潜在目标。
+var side: String = "friendly"
+## 观察者类型，例如 infantry_squad / recon_vehicle / mbt / towed_artillery。
+## 留空时由 category 推导，决定基础发现率与默认观察距离。
+var unit_type: String = ""
+## 疲劳状态：normal / tired / spent。
+var fatigue: String = "normal"
+## 本时间步是否开火；当前没有战斗系统，字段先供发现概率使用。
+var fired_this_step: bool = false
+## 目标基础隐蔽（小于 0 时使用类型默认值）。
+var base_concealment: float = -1.0
+## 基础发现率覆盖值（小于等于 0 时使用类型默认值）。
+var base_detect: float = -1.0
+## 观察距离覆盖值（小于等于 0 时使用类型默认值）。
+var observe_personnel_range: float = 0.0
+var observe_vehicle_range: float = 0.0
+## 传感器修正；首版全部为 1.0。
+var sensor_mod: float = 1.0
 ## 编制规模，即当前可用兵力人数。
 var personnel: int = 0
 ## 建制隶属，例如某个营、旅或"未指定"。
@@ -27,6 +45,19 @@ var vehicle_id: String = ""
 var weapons: Array[Dictionary] = []
 
 
+## 类别到默认观察者类型的映射。
+static func _default_unit_type(p_category: String) -> String:
+	match p_category:
+		"armor":
+			return "mbt"
+		"infantry":
+			return "infantry_squad"
+		"artillery":
+			return "towed_artillery"
+		_:
+			return p_category
+
+
 ## 从 JSON 数据字典建立单位状态；缺少唯一 ID 时返回 null。
 static func from_dict(data: Dictionary) -> UnitState:
 	var unit_id := str(data.get("id", "")).strip_edges()
@@ -37,6 +68,26 @@ static func from_dict(data: Dictionary) -> UnitState:
 	unit.id = unit_id
 	unit.name = str(data.get("name", ""))
 	unit.category = str(data.get("category", ""))
+	var raw_side := str(data.get("side", "friendly")).strip_edges().to_lower()
+	unit.side = "enemy" if (
+		raw_side in ["enemy", "red", "hostile", "opponent"] or raw_side.contains("敌")
+	) else "friendly"
+	unit.unit_type = str(data.get("unit_type", "")).strip_edges()
+	if unit.unit_type.is_empty():
+		unit.unit_type = _default_unit_type(unit.category)
+	var raw_fatigue := str(data.get("fatigue", "normal")).strip_edges().to_lower()
+	if raw_fatigue in ["tired", "疲劳"]:
+		unit.fatigue = "tired"
+	elif raw_fatigue in ["spent", "力竭", "疲惫"]:
+		unit.fatigue = "spent"
+	else:
+		unit.fatigue = "normal"
+	unit.fired_this_step = bool(data.get("fired_this_step", false))
+	unit.base_concealment = float(data.get("base_concealment", -1.0))
+	unit.base_detect = float(data.get("base_detect", -1.0))
+	unit.observe_personnel_range = float(data.get("observe_personnel_range", 0.0))
+	unit.observe_vehicle_range = float(data.get("observe_vehicle_range", 0.0))
+	unit.sensor_mod = maxf(float(data.get("sensor_mod", 1.0)), 0.0)
 	unit.personnel = maxi(int(data.get("personnel", 0)), 0)
 	unit.affiliation = str(data.get("affiliation", ""))
 	unit.command_parent_id = str(data.get("command_parent_id", ""))
@@ -60,6 +111,15 @@ func to_dict() -> Dictionary:
 		"id": id,
 		"name": name,
 		"category": category,
+		"side": side,
+		"unit_type": unit_type,
+		"fatigue": fatigue,
+		"fired_this_step": fired_this_step,
+		"base_concealment": base_concealment,
+		"base_detect": base_detect,
+		"observe_personnel_range": observe_personnel_range,
+		"observe_vehicle_range": observe_vehicle_range,
+		"sensor_mod": sensor_mod,
 		"personnel": personnel,
 		"affiliation": affiliation,
 		"command_parent_id": command_parent_id,

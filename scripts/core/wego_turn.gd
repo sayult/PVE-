@@ -32,6 +32,13 @@ var timelines: Dictionary = {}
 var active_stances: Dictionary = {}
 ## 地图地形/通过代价；为空时全部按开阔地面 1.0 处理。
 var terrain_map: TerrainMap
+## 发现概率系统；接触状态跨回合保留。
+var detection: DetectionSystem
+## 单位 ID -> UnitState，用于发现概率读取阵营/类型/状态。
+var unit_states: Dictionary = {}
+var _detection_grid: HexGrid
+var _turn_start_cells: Dictionary = {}
+var _detection_steps_processed: int = 0
 
 
 func initialize(
@@ -57,8 +64,15 @@ func initialize(
 	if not stance_defs.has(default_stance_id) and not stance_defs.is_empty():
 		default_stance_id = str(stance_defs.keys()[0])
 	active_stances.clear()
+	unit_states.clear()
 	for unit in units:
 		active_stances[unit.id] = default_stance_id
+		unit_states[unit.id] = unit
+	detection = DetectionSystem.new()
+	detection.initialize(units)
+	_detection_grid = null
+	_turn_start_cells.clear()
+	_detection_steps_processed = 0
 	phase = Phase.PLAN
 	turn_number = 1
 
@@ -378,6 +392,9 @@ func lock_plan(grid: HexGrid, start_cells: Dictionary) -> bool:
 		var id := str(unit_id)
 		if supports_stances(id):
 			timelines[id] = build_infantry_timeline(id, routes[id])
+	_detection_grid = grid
+	_turn_start_cells = start_cells.duplicate()
+	_detection_steps_processed = 0
 	phase = Phase.EXECUTE
 	return true
 
@@ -386,8 +403,129 @@ func lock_plan(grid: HexGrid, start_cells: Dictionary) -> bool:
 func complete_execution() -> bool:
 	if phase != Phase.EXECUTE:
 		return false
+	# 无论上层是否逐步推进过时间，结束执行前都补完本回合剩余时间步的发现检定。
+	advance_execution(TURN_SECONDS)
 	phase = Phase.AFTER_ACTION
 	return true
+
+
+## 把执行时间推进到 seconds；每跨过 1 分钟时间步就做一次发现检定。
+func advance_execution(seconds: float) -> void:
+	if phase != Phase.EXECUTE or detection == null or _detection_grid == null:
+		return
+	var step_limit := clampi(int(floor((seconds + TIME_EPSILON) / 60.0)), 0, 10)
+	while _detection_steps_processed < step_limit:
+		_detection_steps_processed += 1
+		var step_seconds := float(_detection_steps_processed) * 60.0
+		detection.process_step(
+			turn_number, _detection_steps_processed, step_seconds,
+			_detection_grid, terrain_map, execution_snapshots_at(step_seconds), true
+		)
+
+
+func detection_steps_processed() -> int:
+	return _detection_steps_processed
+
+
+func detection_remaining_steps() -> int:
+	return maxi(10 - _detection_steps_processed, 0)
+
+
+## 当前预览：在 seconds 时刻的观察者/目标状态，不掷骰。
+func detection_preview_for(observer_id: String, target_id: String, seconds: float) -> Dictionary:
+	if detection == null or _detection_grid == null or terrain_map == null:
+		return {}
+	if not unit_states.has(observer_id) or not unit_states.has(target_id):
+		return {}
+	var observer: UnitState = unit_states[observer_id]
+	var target: UnitState = unit_states[target_id]
+	if observer.side == target.side:
+		return {}
+	var snapshots := execution_snapshots_at(seconds)
+	var observer_snap: Dictionary = snapshots.get(observer_id, {})
+	var target_snap: Dictionary = snapshots.get(target_id, {})
+	return detection.evaluate_pair(
+		observer, target,
+		observer_snap.get("cell", HexGrid.INVALID_CELL),
+		target_snap.get("cell", HexGrid.INVALID_CELL),
+		terrain_map, _detection_grid,
+		bool(observer_snap.get("moving", false)),
+		bool(target_snap.get("moving", false)),
+		str(observer_snap.get("stance", "tactical_move")),
+		str(target_snap.get("stance", "tactical_move")),
+		bool(target_snap.get("firing", false)) or target.fired_this_step
+	)
+
+
+## 下一时间步的发现概率预览（仅执行阶段）。
+func next_detection_preview(observer_id: String, target_id: String) -> Dictionary:
+	if phase != Phase.EXECUTE:
+		return {}
+	var next_step := mini(_detection_steps_processed + 1, 10)
+	return detection_preview_for(observer_id, target_id, float(next_step) * 60.0)
+
+
+## 执行时间 seconds 时所有单位的位置/移动/姿态/开火快照。
+func execution_snapshots_at(seconds: float) -> Dictionary:
+	var snapshots: Dictionary = {}
+	for unit_id in unit_states:
+		var id := str(unit_id)
+		var unit: UnitState = unit_states[id]
+		var runtime := _unit_runtime_at(id, seconds)
+		snapshots[id] = {
+			"cell": runtime.get("cell", HexGrid.INVALID_CELL),
+			"moving": bool(runtime.get("moving", false)),
+			"stance": str(runtime.get("stance", active_stances.get(id, default_stance_id))),
+			"firing": bool(unit.fired_this_step),
+		}
+	return snapshots
+
+
+func _unit_runtime_at(unit_id: String, seconds: float) -> Dictionary:
+	var start_cell: Vector2i = _turn_start_cells.get(unit_id, HexGrid.INVALID_CELL)
+	var result := {
+		"cell": start_cell,
+		"moving": false,
+		"stance": str(active_stances.get(unit_id, default_stance_id)),
+	}
+	var route: Array = routes.get(unit_id, [])
+	if route.size() < 2 or seconds <= 0.0:
+		return result
+	if timelines.has(unit_id):
+		var timeline: Dictionary = timelines[unit_id]
+		var entries: Array = timeline.get("entries", [])
+		var reachable_index := int(timeline.get("reachable_index", 0))
+		var gettin_there := false
+		var current_cell: Vector2i = route[0]
+		var current_stance := str(timeline.get("start_stance_id", result["stance"]))
+		for raw_entry in entries:
+			var entry: Dictionary = raw_entry
+			var entry_index := int(entry.get("index", 0))
+			if entry_index <= 0 or entry_index >= route.size() or entry_index > reachable_index:
+				break
+			var arrival := float(entry.get("arrival_seconds", 0.0))
+			var move_seconds := float(entry.get("move_seconds", 0.0))
+			var move_start := arrival - move_seconds
+			if seconds >= arrival - TIME_EPSILON:
+				current_cell = route[entry_index]
+				current_stance = str(entry.get("stance_id", current_stance))
+			elif move_seconds > 0.001 and seconds > move_start + TIME_EPSILON:
+				var progress := clampf((seconds - move_start) / move_seconds, 0.0, 1.0)
+				current_cell = route[entry_index] if progress >= 0.5 else route[entry_index - 1]
+				gettin_there = true
+				break
+			else:
+				break
+		result["cell"] = current_cell
+		result["moving"] = gettin_there
+		result["stance"] = current_stance
+		return result
+	# 装甲等非步兵单位沿用执行阶段的整回合匀速路径。
+	var progress_armor := clampf(seconds / TURN_SECONDS, 0.0, 1.0)
+	var route_index := clampi(int(round(progress_armor * float(route.size() - 1))), 0, route.size() - 1)
+	result["cell"] = route[route_index]
+	result["moving"] = seconds > TIME_EPSILON and seconds < TURN_SECONDS - TIME_EPSILON
+	return result
 
 
 ## 玩家确认后开启下一回合计划阶段。

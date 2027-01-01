@@ -51,6 +51,10 @@
       "id": "armor_blank_01",
       "name": "空白装甲单位",
       "category": "armor",
+      "side": "friendly",
+      "unit_type": "mbt",
+      "fatigue": "normal",
+      "base_concealment": 0.15,
       "personnel": 40,
       "affiliation": "未指定",
       "command_parent_id": "",
@@ -113,6 +117,10 @@
       "id": "infantry_blank_01",
       "name": "空白步兵单位",
       "category": "infantry",
+      "side": "friendly",
+      "unit_type": "infantry_squad",
+      "fatigue": "normal",
+      "base_concealment": 0.20,
       "personnel": 12,
       "affiliation": "未指定",
       "command_parent_id": "",
@@ -168,6 +176,40 @@
           "scaling": "crew_threshold",
           "min_crew": 2,
           "module_bias": ["engine", "mobility", "turret"]
+        }
+      ]
+    },
+    {
+      "id": "enemy_infantry_01",
+      "name": "敌军步兵班",
+      "category": "infantry",
+      "side": "enemy",
+      "unit_type": "infantry_squad",
+      "fatigue": "normal",
+      "base_concealment": 0.20,
+      "personnel": 10,
+      "affiliation": "敌军",
+      "command_parent_id": "",
+      "suppression": 0.0,
+      "battlefield_signature": 25.0,
+      "in_vehicle": false,
+      "vehicle_id": "",
+      "weapons": [
+        {
+          "id": "rifle_545_enemy",
+          "name": "5.45 mm 突击步枪",
+          "range_power": {
+            "close": [5.0, 8.0],
+            "mid": [3.0, 5.0],
+            "far": [1.0, 2.0]
+          },
+          "exposure_mult": 1.20,
+          "firing_signature": 4.0,
+          "requires_deploy": false,
+          "ammo": "Normal",
+          "scaling": "linear",
+          "min_crew": 1,
+          "module_bias": ["crew"]
         }
       ]
     }

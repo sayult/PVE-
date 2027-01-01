@@ -8,6 +8,7 @@ const MAP_DATA_PATH := "res://data/map.json"
 const DEMO_UNIT_CELL_KEYS := {
 	"armor_blank_01": "J10",
 	"infantry_blank_01": "K9",
+	"enemy_infantry_01": "K10",
 }
 const FALLBACK_COLUMNS := 18
 const FALLBACK_ROWS := 14
@@ -579,6 +580,15 @@ func _draw_terrain_regions(origin: Vector2, pixels_per_meter: float, radius_px: 
 				]
 				for offset in blob_offsets:
 					draw_circle(center + offset * radius_px, radius_px * 0.58, FOREST_UNDERSTORY)
+			"sparse_forest":
+				var sparse_offsets: Array[Vector2] = [
+					Vector2(-0.30, -0.08), Vector2(0.26, 0.12), Vector2(0.02, -0.30),
+				]
+				for offset in sparse_offsets:
+					draw_circle(
+						center + offset * radius_px, radius_px * 0.36,
+						Color(FOREST_UNDERSTORY, 0.14)
+					)
 			"highland":
 				_fill_ellipse(center + Vector2(0.0, 0.14) * radius_px, Vector2(radius_px * 0.72, radius_px * 0.48), HIGHLAND_GROUND)
 			"buildings":
@@ -601,6 +611,8 @@ func _draw_terrain_marks(origin: Vector2, pixels_per_meter: float, radius_px: fl
 		match kind:
 			"forest":
 				_draw_forest_tree(coord, center, radius_px)
+			"sparse_forest":
+				_draw_sparse_forest(coord, center, radius_px)
 			"highland":
 				_draw_highland_ridge(coord, center, radius_px)
 			"buildings":
@@ -628,6 +640,24 @@ func _draw_forest_tree(cell: Vector2i, center: Vector2, radius_px: float) -> voi
 			draw_circle(p + Vector2(-canopy * 0.24, -canopy * 0.26), canopy * 0.55, FOREST_CANOPY_LIGHT)
 		if rng.randf() < 0.20:
 			draw_circle(p + Vector2(-canopy * 0.34, -canopy * 0.38), canopy * 0.26, FOREST_CANOPY_HIGHLIGHT)
+
+
+func _draw_sparse_forest(cell: Vector2i, center: Vector2, radius_px: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = absi(cell.x * 6151 + cell.y * 786433 + 41)
+	var canopy_palette: Array[Color] = [
+		FOREST_CANOPY, FOREST_CANOPY_LIGHT, FOREST_CANOPY_HIGHLIGHT,
+	]
+	for i in range(10):
+		var angle := rng.randf_range(0.0, TAU)
+		var distance := sqrt(rng.randf()) * radius_px * 0.70
+		var p := center + Vector2(cos(angle), sin(angle)) * distance
+		var canopy := rng.randf_range(0.038, 0.066) * radius_px
+		var canopy_color: Color = canopy_palette[rng.randi_range(0, canopy_palette.size() - 1)]
+		draw_circle(p + Vector2(canopy * 0.18, canopy * 0.22), canopy, Color(0.07, 0.10, 0.07, 0.20))
+		draw_circle(p, canopy, canopy_color)
+		if rng.randf() < 0.35:
+			draw_circle(p + Vector2(-canopy * 0.22, -canopy * 0.24), canopy * 0.50, FOREST_CANOPY_LIGHT)
 
 
 func _draw_highland_ridge(cell: Vector2i, center: Vector2, radius_px: float) -> void:

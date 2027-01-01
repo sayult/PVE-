@@ -1,12 +1,13 @@
 # PVE 六角战棋
 
-当前范围：18×14 尖顶六角格地图 + 单位状态生存层 + weapons 数组 + WEGO 回合/路点 + 步兵姿态与行动耗时 + 地形、高程与视线（LOS） + 重构的俯视城镇/建筑剪影 + 顶部指挥条与行动规划界面。
+当前范围：18×14 尖顶六角格地图 + 单位状态生存层 + weapons 数组 + WEGO 回合/路点 + 步兵姿态与行动耗时 + 地形、高程与视线（LOS） + 发现概率（Detection Probability）与敌方单位 + 重构的俯视城镇/建筑剪影 + 顶部指挥条与行动规划界面。
 
 ## 地图
 
 - 主路：A8–R8，贯穿地图东西
 - 次级道路：K8–M1，从主路岔出通往地图北缘
-- 林地：8 格
+- 密林：8 格
+- 疏林：3 格（B6/C6/D6，用于发现概率的 0.75 衰减；普通通行地形为 ×1.35，载具可进入）
 - 高地：5 格
 - 建筑街区：26 格，集中在主路北侧的 F4–J4、F5–J5、F6–J6/L6–M6、F7–J7/L7–M7，以及主路南侧 I9/M9；其中 H7、J7、L7、I9、M9 是 5 个大型地标，其余为程序化生成的小型建筑群（建筑格提供 1 级物理高程与 1 级视线等效高程）
 - 视觉底图：按俯视航拍风格重构，整体为低饱和度的灰绿/灰褐配色，使用连续的农田、树篱、田间耕作线、城镇地块、内部街道、树木与密集的小屋顶剪影，不再使用鲜艳的卡通田块和巨大的独立建筑图标
@@ -18,13 +19,14 @@
 
 地图结构沿用现有 18×14 六角格、`terrain` 数组与 `roads` 数组，增加了 `terrain_rules`、`feature_rules`、`building_footprints`（5 个大型地标）与 `building_clusters`（每个城镇格的风格/密度/朝向）。在 [data/map.json](data/map.json) 中可以调整核心规则：
 
-| 地形 | 规则 id / 来源 | 基础耗时倍率 | 载具 | 物理高程 | 视线等效高程 |
-| --- | --- | --- | --- | --- | --- |
-| 开阔地面 | `open`（默认，也包含高地/建筑所在格） | ×1.0 | 可进入 | 0 | 0 |
-| 密林 | `forest`（`terrain.forest` 中的格） | ×1.8 | 禁止进入 | 0 | 1（特殊等效） |
-| 道路 | `road`（`roads` 数组中的格，优先级最高） | ×0.5 | 可进入 | 继承底层 | 继承底层 |
-| 高地 | `highland`（`terrain` 中作为地物叠加） | 底层开阔地面 ×1.0 | 可进入 | 2 | 2 |
-| 建筑群 | `buildings`（`terrain` 中作为地物叠加） | 底层开阔地面 ×1.0 | 可进入 | 1 | 1 |
+| 地形 | 规则 id / 来源 | 基础耗时倍率 | 载具 | 物理高程 | 视线等效高程 | 隐蔽加值 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 开阔地面 | `open`（默认，也包含高地/建筑所在格） | ×1.0 | 可进入 | 0 | 0 | 0.00 |
+| 密林 | `forest`（`terrain.forest` 中的格） | ×1.8 | 禁止进入 | 0 | 1（特殊等效） | +0.30 |
+| 疏林 | `sparse_forest`（`terrain.sparse_forest` 中的格） | ×1.35 | 可进入 | 0 | 0 | +0.20 |
+| 道路 | `road`（`roads` 数组中的格，优先级最高） | ×0.5 | 可进入 | 继承底层 | 继承底层 | 继承底层 |
+| 高地 | `highland`（`terrain` 中作为地物叠加） | 底层开阔地面 ×1.0 | 可进入 | 2 | 2 | +0.05 |
+| 建筑群 | `buildings`（`terrain` 中作为地物叠加） | 底层开阔地面 ×1.0 | 可进入 | 1 | 1 | +0.25 |
 
 - 每个在 18×14 地图范围内的六角格都有且只有一种移动地形。默认是开阔地面；`terrain` 中键名与 `terrain_rules` 匹配的数组会成为对应地形。
 - `highland`、`buildings` 通过 `feature_rules` 叠加为“地物”和物理/视线高程；它们仍沿用底层开阔地面的基础地形倍率，但物理高差会进入移动代价。
@@ -54,12 +56,95 @@
 - 点击另一个单位算子会切换当前选中单位（目标格也切到该单位所在格）；要只取消单位选中，点右侧单位面板右上角 `×`；按 `Esc` 会同时取消单位和目标格。
 - 当前尚未实现：具体单位的最大高程限制、会受单位/装备/高程影响的动态观察距离；基础 3 格的范围接口和数值已预留在 [hex_grid.gd](scripts/core/hex_grid.gd) 的 `LOS_BASE_RANGE` / `sight_range_for()` 中。
 
+## 发现概率（Detection Probability）
+
+发现概率只负责在执行阶段判断“观察者能否把某个潜在目标从 unknown 推进到更高接触精度”，不负责命中、伤害或移动限制。接触结果用于后续攻击门控；当前版本先把接触状态、位置置信度和不确定半径产出并显示。
+
+- **时间步**：10 分钟回合拆成 10 个 1 分钟时间步。只有执行阶段每跨过 60 秒才对每个跨阵营“观察者 → 潜在目标”对检定一次。`WegoTurn.advance_execution()` 会逐步触发；即使 UI 一次快进到回合末尾，`complete_execution()` 也会补完剩余时间步。
+- **输出**：接触状态 `state`、位置置信度 `position_confidence`、不确定半径 `uncertainty_radius`、不确定半径标签 `uncertainty_label`、最近一次概率与投骰结果；接触状态跨回合保留。
+- **单次公式**：
+
+```text
+C = clamp(base_concealment + terrain_mod + posture_mod + state_mod, 0.0, 0.95)
+p_single = base_detect
+         × distance_mod
+         × los_mod
+         × (1 − C)
+         × sensor_mod
+         × observer_state_mod
+         × target_state_mod
+p_single = clamp(p_single, 0.01, 1.0)
+```
+
+  C 先钳到 0.95，再计算 `1 − C`；p_single 再钳到 `[0.01, 1.0]`。超出观察距离或被 LOS 阻挡时不检定（不掷骰、不改变接触状态），日志中的 p 记为 0，但仍记录 C_raw 和 C_clamped。
+
+### 默认值
+
+| 观察者类型 / unit_type | base_detect | 对人员观察距离 | 对车辆观察距离 |
+| --- | --- | --- | --- |
+| 步兵班 `infantry_squad`（infantry 默认） | 0.60 | 3 格 | 4 格 |
+| 侦察车 `recon_vehicle` | 0.80 | 5 格 | 7 格 |
+| 主战坦克 `mbt`（armor 默认） | 0.75 | 4 格 | 5 格 |
+| 牵引火炮/重武器 `towed_artillery` | 0.50 | 3 格 | 4 格 |
+
+- `distance_mod`：目标距离 ≤ 50% 观察距离为 1.00；50%–100% 为 0.50；>100% 为 0，直接不检定。目标分类按 `category == "armor"` / `mbt` / `recon_vehicle` 视为车辆，其余按人员处理。
+- `los_mod`：视线中间格逐格检查，取观察者格与目标格中心连线：
+  - 通视无遮挡：1.00；
+  - 每经过 1 个疏林中间格：×0.75（2 个为 0.5625，依此类推）；
+  - 经过密林中间格：0（阻挡，不检定）；
+  - 经过高于观察者的高地/山脊/建筑中间格：0（阻挡，不检定）。
+  - 目标格自己与观察者格为端点，不参与中间格检查；目标所在格地形只进入 C 的 terrain_mod。
+  - 发现概率使用上表的“观察距离”，不受上一节 LOS 卡片基础 3 格显示上限的截断；普通 LOS 卡片仍保持 3 格基础距离。
+- 目标隐蔽值 C 的分项（当前默认值；均可在 `DetectionSystem` 中调整或扩展）：
+  - `base_concealment`：单位可显式填写；默认按 unit_type：步兵班 0.20、侦察车 0.10、主战坦克 0.15、牵引火炮 0.20。
+  - `terrain_mod`：开阔地面/道路 0.00、疏林 +0.20、密林 +0.30、高地 +0.05、建筑格 +0.25；地物隐蔽加值与地形规则叠加后仍受 0.95 上限。
+  - `posture_mod`：目标当前步兵姿态；隐蔽搜索 +0.10、固守/警戒 +0.10、战术移动 0.00、推进 −0.05、急行军 −0.10、突击 −0.10。
+  - `state_mod`：目标本时间步开火 −0.10，否则移动中 −0.05；被压制（suppression ≥ 25）额外 −0.05；位于载具内 +0.05。
+- `sensor_mod`：首版全部为 1.00；单位可填写 `sensor_mod`。
+- `observer_state_mod`：正常 1.00；被压制（suppression ≥ 25）0.50；疲劳 `spent` 0.50、`tired` 0.75；移动中观察 0.75；静止观察 1.00。多个条件同时存在时按此优先级取一项。
+- `target_state_mod`：本时间步开火 1.50；移动中 1.20；被压制 1.10；静止且未开火 0.80。多个条件同时存在时按此优先级取一项。
+
+### 接触状态与检定
+
+```text
+roll = random(0, 1)
+if roll <= p_single:
+    本次可达状态 = 查表(p_single)
+    contact.state = max(contact.state, 本次可达状态)
+    更新位置置信度和不确定半径
+```
+
+| p_single | 本次可达状态 | 不确定半径 | 位置置信度 |
+| --- | --- | --- | --- |
+| 0.00–0.20 | unknown | — | 0.00 |
+| 0.20–0.40 | suspected | ±2 格 | 0.25 |
+| 0.40–0.60 | detected | ±1 格 | 0.50 |
+| 0.60–0.80 | identified | ±0–1 格 | 0.75 |
+| 0.80–1.00 | located | 0 格 | 1.00 |
+
+- 检定成功只提升到本次可达状态；状态不会超过 p_single 对应的档位。多次成功可以在更高概率条件下继续升级；检定失败和低档位成功都不会降级，状态跨回合保留。
+- 目标移动、开火或被压制会提高下一时间步的 p_single；`fired_this_step` 字段当前供发现概率读取，尚未接入实际开火系统。
+- 日志：每次 pair 检定都会输出 `[DETECT]` 行，包含 `C_raw`、`C_clamped`、各修正项、`p_single`、roll、成功/失败、可达状态和当前接触状态；同时以字典形式保存在 `DetectionSystem.logs`。
+
+### 验收用敌方单位与 UI
+
+- 新增敌方单位 `enemy_infantry_01`「敌军步兵班」：`side="enemy"`、`unit_type="infantry_squad"`，初始放在 `K10`。友军默认 `side="friendly"`。
+- 敌方算子使用红色兵种条、偏暖色牌面和 `ENEMY` 面板标签；算子下方显示其接触状态徽章（`UNKNOWN` / `SUSPECTED` / `DETECTED` / `IDENTIFIED` / `LOCATED`）。
+- 执行阶段左上角显示「接触 / 发现概率」卡片：每个敌方目标列出当前最佳友军观察者的接触状态、位置置信度、不确定半径、下一次单一检定概率和“本回合累计发现概率约 X%”。累计概率只用于显示：
+
+```text
+剩余步数 n = 本回合剩余时间步
+P_cum = 1 − (1 − p_single)^n
+```
+
+- 敌我接触按 pair 保存在 `WegoTurn.detection`（`DetectionSystem`）中；`get_contact()`、`contacts_for_target()`、`best_contact_for_target()` 可供后续攻击门控使用。
+
 ## 手动单位设置文件
 
 **唯一手动单位设置文件是 [data/units.json](data/units.json)**。游戏启动时由 `UnitRegistry` 读取，修改保存后重新启动游戏生效。文件里可以改：
 
 - `infantry_stances`：步兵姿态的默认值、名称、每格耗时、切换/整备耗时、是否允许移动。
-- `units`：单位名称、兵力、隶属、指挥关系、压制值、识别特征值、载具关联。
+- `units`：单位名称、兵力、隶属、指挥关系、压制值、识别特征值、载具关联，以及发现概率使用的 `side`、`unit_type`、`fatigue`、`base_concealment`、`base_detect`、`observe_personnel_range`、`observe_vehicle_range`、`sensor_mod`、`fired_this_step`。
 - 每个单位的 `weapons`：伤害/压制档位、暴露倍率、开火特征、弹药、展开要求、最低操作人数、优先损毁模块。
 
 步兵姿态设置结构：
@@ -89,6 +174,14 @@
 | --- | --- |
 | `id` / `name` | 唯一 ID、名称 |
 | `category` | 兵种类别：`armor` 装甲、`infantry` 步兵 |
+| `side` | `friendly` 友军 / `enemy` 敌军；发现概率只在跨阵营 pair 之间检定 |
+| `unit_type` | 观察者类型 `infantry_squad` / `recon_vehicle` / `mbt` / `towed_artillery`，决定基础发现率与默认观察距离 |
+| `fatigue` | `normal` / `tired` / `spent`，用于观察者状态修正 |
+| `base_concealment` | 目标基础隐蔽值；小于 0 时按 unit_type 使用默认值 |
+| `base_detect` | 基础发现率覆盖值；≤0 时按 unit_type 使用默认值 |
+| `observe_personnel_range` / `observe_vehicle_range` | 对人员/车辆观察距离覆盖值；≤0 时使用类型默认值 |
+| `sensor_mod` | 传感器修正，首版为 1.0 |
+| `fired_this_step` | 当前时间步是否开火；当前无战斗系统，先供发现概率读取 |
 | `personnel` | 编制规模（当前可用兵力人数） |
 | `affiliation` | 建制隶属 |
 | `command_parent_id` | 直接上级单位 ID；空字符串表示无上级 |
@@ -107,8 +200,9 @@ var parent := UnitRegistry.command_parent_of("infantry_blank_01")
 
 当前测试数据：
 
-- `armor_blank_01`「空白装甲单位」：40 人，`armor`，45.0 特征值
-- `infantry_blank_01`「空白步兵单位」：12 人，`infantry`，22.0 特征值，关联载具为 `armor_blank_01`
+- `armor_blank_01`「空白装甲单位」：40 人，`armor`、`mbt`、`friendly`，45.0 特征值
+- `infantry_blank_01`「空白步兵单位」：12 人，`infantry`、`infantry_squad`、`friendly`，22.0 特征值，关联载具为 `armor_blank_01`
+- `enemy_infantry_01`「敌军步兵班」：10 人，`infantry`、`infantry_squad`、`enemy`，25.0 特征值，初始位置 `K10`；用于发现概率验收
 
 ## weapons 数组
 
@@ -159,7 +253,7 @@ var parent := UnitRegistry.command_parent_of("infantry_blank_01")
 
 ## WEGO 回合、路点与执行
 
-回合状态与姿态时间轴在 [wego_turn.gd](scripts/core/wego_turn.gd)，地形规则与每格地形在 [terrain_map.gd](scripts/core/terrain_map.gd)，地图坐标反算与地形加权最短路径在 [hex_grid.gd](scripts/core/hex_grid.gd)，显示与输入在 [unit_overlay.gd](scripts/ui/unit_overlay.gd)。
+回合状态与姿态时间轴在 [wego_turn.gd](scripts/core/wego_turn.gd)，发现概率公式、接触状态与日志在 [detection_system.gd](scripts/core/detection_system.gd)，地形规则与每格地形在 [terrain_map.gd](scripts/core/terrain_map.gd)，地图坐标反算与地形加权最短路径在 [hex_grid.gd](scripts/core/hex_grid.gd)，显示与输入在 [unit_overlay.gd](scripts/ui/unit_overlay.gd)。
 
 - 一个大回合分为**计划阶段**和**执行阶段**；计划完成后点击顶部指挥条的「锁定计划」，在确认框中确认后才会进入执行阶段。
 - 一个回合代表 10 分钟（`TURN_SECONDS = 600.0`）。执行阶段在顶部指挥条显示 00:00–10:00 模拟时间和进度条；当前以 60 倍速播放（真实约 10 秒跑完）。
@@ -217,7 +311,7 @@ var parent := UnitRegistry.command_parent_of("infantry_blank_01")
 
 ## 单位标注与交互
 
-[unit_overlay.gd](scripts/ui/unit_overlay.gd) 用卡其色计数牌显示单位：牌面用北约 APP-6 符号（装甲为椭圆，步兵为交叉线），顶部色条区分兵种，右下角显示可用人数；选中或悬停时以黄色/米色描边突出。
+[unit_overlay.gd](scripts/ui/unit_overlay.gd) 用卡其色计数牌显示单位：牌面用北约 APP-6 符号（装甲为椭圆，步兵为交叉线），顶部色条区分兵种，右下角显示可用人数；选中或悬停时以黄色/米色描边突出。敌方单位使用红色兵种条、偏暖色牌面和深红边框，算子下方显示最佳友军接触状态徽章（`UNKNOWN` / `SUSPECTED` 等）。执行阶段左上角显示「接触 / 发现概率」卡片，列出敌方目标、接触状态、置信度、不确定半径、单次概率和本回合累计发现概率。
 
 - 顶部是居中的回合指挥条：圆形回合徽章、阶段名称、计划提示/时间控制、主操作按钮（锁定计划 / 进入下一回合）。
 - 界面参考现代兵棋的硬边卡片布局：面板、按钮、标签全部采用不带倒角的矩形；浅灰中性色半透明面板、深色文字、深橄榄主按钮、黄色选中描边；地图上单位使用卡其色计数牌（兵种色条、APP-6 符号、人数数字）。
@@ -228,7 +322,7 @@ var parent := UnitRegistry.command_parent_of("infantry_blank_01")
 - 步兵处于计划阶段时，单位面板内嵌「行动规划」卡片；路线与姿态分标签页显示，互不挤压。
 - 上下车会实际切换单位的 `in_vehicle`；火炮压制请求、CAS 请求仍是可切换的 UI 计划状态，不执行战斗结算。
 
-测试放置：装甲单位从 `J10` 开始，步兵单位从 `K9` 开始。位置不属于状态生存层，只是 `main.gd` 中的演示常量。
+测试放置：装甲单位从 `J10` 开始，步兵单位从 `K9` 开始，敌军步兵班从 `K10` 开始。位置不属于状态生存层，只是 `main.gd` 中的演示常量。
 
 ## 启动
 
@@ -242,11 +336,12 @@ project.godot
 scenes/main.tscn                  唯一场景
 scripts/main.gd                   俯视地图、建筑街区/小建筑群生成、布局与临时单位放置
 scripts/core/hex_grid.gd          六角格几何、反算、高程加权最短路径与 LOS
-scripts/core/wego_turn.gd         WEGO 回合、命令、路点、步兵姿态与高程时间轴
-scripts/core/terrain_map.gd       每格地形、高程、代价倍率、载具限制与地物
+scripts/core/wego_turn.gd         WEGO 回合、命令、路点、步兵姿态、高程时间轴与发现时间步
+scripts/core/detection_system.gd  发现概率公式、接触状态、日志与累计概率辅助
+scripts/core/terrain_map.gd       每格地形、高程、代价倍率、隐蔽加值、载具限制与地物
 scripts/core/unit_state.gd        单位状态生存层与武器规范化
 scripts/core/unit_registry.gd     全局单位注册表（Autoload，含姿态配置）
-scripts/ui/unit_overlay.gd        APP-6 标注、顶部指挥条、右侧单位面板/行动规划与锁定确认
+scripts/ui/unit_overlay.gd        APP-6 标注、敌军接触徽章/检测卡、顶部指挥条、单位面板与锁定确认
 data/grid.json                    网格参数
 data/map.json                     地形/高程规则、建筑地标与街区风格、道路
 data/units.json                   手动单位设置、姿态耗时与 weapons 数据

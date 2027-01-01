@@ -12,6 +12,9 @@ const HOVER_HALO := Color("#F3C84A")
 const MARKER_BORDER := Color("#2C3228")
 const ROUTE_ARMOR := Color("#7DC4F2")
 const ROUTE_INFANTRY := Color("#A6D987")
+const ENEMY_BAND := Color("#C15A46")
+const ENEMY_BORDER := Color("#5A211A")
+const ENEMY_MARKER_FILL := Color("#D8B8A8")
 
 const TOOLTIP_WIDTH := 304.0
 const TOOLTIP_PADDING := 14.0
@@ -259,6 +262,7 @@ func _process(delta: float) -> void:
 	if _execution_paused:
 		return
 	_execution_elapsed = minf(_execution_elapsed + delta * EXECUTION_TIME_SCALE, _turn.turn_seconds)
+	_turn.advance_execution(_execution_elapsed)
 	if _execution_elapsed >= _turn.turn_seconds - WegoTurn.TIME_EPSILON:
 		_complete_execution()
 	else:
@@ -355,6 +359,10 @@ func _handle_left_click(position: Vector2) -> void:
 			_selected_cell = HexGrid.INVALID_CELL
 			_refresh_pointer_state()
 			queue_redraw()
+		return
+
+	var detection_card := _detection_card_rect()
+	if detection_card.size.x > 0.0 and detection_card.has_point(position):
 		return
 
 	var top_panel := _top_right_panel_rect()
@@ -711,6 +719,7 @@ func _seek_execution(delta_seconds: float) -> void:
 	if _turn == null or not _turn.is_executing():
 		return
 	_execution_elapsed = clampf(_execution_elapsed + delta_seconds, 0.0, _turn.turn_seconds)
+	_turn.advance_execution(_execution_elapsed)
 	if _execution_elapsed >= _turn.turn_seconds - WegoTurn.TIME_EPSILON:
 		_complete_execution()
 		return
@@ -1183,6 +1192,94 @@ func _draw_selected_hex_highlight() -> void:
 	draw_polyline(outline, HOVER_HALO, 2.2, true)
 
 
+func _detection_card_entries() -> Array:
+	if _turn == null or _turn.detection == null or not _turn.is_executing():
+		return []
+	var entries: Array = []
+	var remaining := _turn.detection_remaining_steps()
+	for unit in _units:
+		if unit.side != "enemy":
+			continue
+		var contact := _turn.detection.best_contact_for_target(unit.id, "friendly")
+		if contact.is_empty():
+			continue
+		var observer := _units_by_id.get(str(contact.get("observer_id", "")), null) as UnitState
+		var preview: Dictionary = {}
+		if observer != null:
+			preview = _turn.next_detection_preview(observer.id, unit.id)
+		var p_single := float(preview.get("p_single", 0.0))
+		entries.append({
+			"enemy": unit,
+			"contact": contact,
+			"observer": observer,
+			"remaining": remaining,
+			"p_single": p_single,
+			"p_cumulative": _turn.detection.cumulative_probability(p_single, remaining),
+		})
+		if entries.size() >= 3:
+			break
+	return entries
+
+
+func _detection_card_rect() -> Rect2:
+	var entries := _detection_card_entries()
+	if entries.is_empty():
+		return Rect2()
+	var height := 52.0 + 56.0 * float(entries.size())
+	return Rect2(14.0, _hud_rect().end.y + 10.0, 322.0, height)
+
+
+func _draw_detection_card() -> void:
+	var rect := _detection_card_rect()
+	if rect.size.x <= 0.0:
+		return
+	var entries := _detection_card_entries()
+	if entries.is_empty():
+		return
+	draw_style_box(_panel_style, rect)
+	var left := rect.position.x + 12.0
+	var top := rect.position.y
+	_draw_text(_font_bold, Vector2(left, top + 22.0), "接触 / 发现概率", 11, PANEL_TEXT)
+	_draw_text_right(
+		_font_ui, rect.end.x - 12.0, top + 21.0,
+		"剩余 %d 步" % _turn.detection_remaining_steps(), 9, PANEL_DIM
+	)
+	draw_line(Vector2(left, top + 30.0), Vector2(rect.end.x - 12.0, top + 30.0), PANEL_DIVIDER, 1.0)
+	var content_top := top + 44.0
+	for index in range(entries.size()):
+		var entry: Dictionary = entries[index]
+		var enemy: UnitState = entry.get("enemy", null)
+		var contact: Dictionary = entry.get("contact", {})
+		var observer := entry.get("observer", null) as UnitState
+		if enemy == null:
+			continue
+		var entry_top := content_top + float(index) * 56.0
+		var state := str(contact.get("state", "unknown"))
+		_draw_text(_font_bold, Vector2(left, entry_top + 13.0), enemy.name, 10, PANEL_TEXT)
+		_draw_text_right(
+			_font_bold, rect.end.x - 12.0, entry_top + 13.0,
+			DetectionSystem.state_label(state), 9, _contact_state_color(state).darkened(0.35)
+		)
+		_draw_text(
+			_font_ui, Vector2(left, entry_top + 30.0),
+			"位置置信 %.2f · 不确定 %s" % [
+				float(contact.get("position_confidence", 0.0)),
+				str(contact.get("uncertainty_label", "—")),
+			], 9, PANEL_MUTED
+		)
+		if observer != null:
+			_draw_text(
+				_font_ui, Vector2(left, entry_top + 47.0),
+				"%s · 单次 %.0f%% · 本回合累计发现概率约 %.0f%%" % [
+					observer.name,
+					float(entry.get("p_single", 0.0)) * 100.0,
+					float(entry.get("p_cumulative", 0.0)) * 100.0,
+				], 9, PANEL_TEXT
+			)
+		else:
+			_draw_text(_font_ui, Vector2(left, entry_top + 47.0), "暂无可观察单位", 9, PANEL_MUTED)
+
+
 func _draw_terrain_info_card() -> void:
 	var rect := _terrain_card_rect()
 	if rect.size.x <= 0.0:
@@ -1272,6 +1369,7 @@ func _draw() -> void:
 	_draw_turn_hud()
 	_draw_top_right_panel()
 	_draw_terrain_info_card()
+	_draw_detection_card()
 	if _hovered_path_cell != HexGrid.INVALID_CELL and not _lock_dialog_open:
 		_draw_path_cell_tooltip()
 	if _lock_dialog_open:
@@ -1594,18 +1692,60 @@ func _draw_top_right_panel() -> void:
 
 
 func _draw_marker(unit: UnitState, rect: Rect2, hovered: bool, selected: bool) -> void:
+	var is_enemy := unit.side == "enemy"
 	draw_rect(Rect2(rect.position + Vector2(2.5, 3.0), rect.size), Color(0.0, 0.0, 0.0, 0.42))
-	draw_rect(rect, MARKER_FILL)
-	var band_color := ROUTE_ARMOR if unit.category == "armor" else (ROUTE_INFANTRY if unit.category == "infantry" else HOVER_HALO)
+	draw_rect(rect, ENEMY_MARKER_FILL if is_enemy else MARKER_FILL)
+	var band_color := ENEMY_BAND if is_enemy else (
+		ROUTE_ARMOR if unit.category == "armor" else (
+			ROUTE_INFANTRY if unit.category == "infantry" else HOVER_HALO
+		)
+	)
 	draw_rect(Rect2(rect.position, Vector2(rect.size.x, 5.0)), band_color)
 	draw_rect(Rect2(rect.position + Vector2(1.5, 6.5), Vector2(rect.size.x - 3.0, rect.size.y - 8.0)), Color(1.0, 1.0, 1.0, 0.10), false, 1.0)
-	draw_rect(rect, MARKER_BORDER, false, 2.0)
+	draw_rect(rect, ENEMY_BORDER if is_enemy else MARKER_BORDER, false, 2.0)
 	if selected:
 		draw_rect(rect.grow(3.0), HOVER_HALO, false, 2.6)
 	elif hovered:
 		draw_rect(rect.grow(2.2), Color(1.0, 0.94, 0.78, 0.90), false, 1.6)
 	_draw_app6_symbol(unit.category, rect.get_center() + Vector2(0.0, -3.0), rect.size.x * 0.27, rect.size.y * 0.18, MARKER_SYMBOL, 1.8)
 	_draw_text_right(_font_bold, rect.end.x - 6.0, rect.end.y - 5.0, str(unit.personnel), 9, MARKER_SYMBOL)
+	if is_enemy:
+		_draw_enemy_contact_badge(unit, rect)
+
+
+func _draw_enemy_contact_badge(unit: UnitState, marker_rect: Rect2) -> void:
+	var state := "unknown"
+	if _turn != null and _turn.detection != null:
+		var contact := _turn.detection.best_contact_for_target(unit.id, "friendly")
+		if not contact.is_empty():
+			state = str(contact.get("state", "unknown"))
+	var state_color := _contact_state_color(state)
+	var badge_rect := Rect2(
+		marker_rect.position.x - 10.0, marker_rect.end.y + 2.0,
+		marker_rect.size.x + 20.0, 15.0
+	)
+	draw_rect(badge_rect, Color(0.10, 0.10, 0.09, 0.88))
+	draw_rect(badge_rect, state_color, false, 1.0)
+	_draw_text_centered(
+		_font_bold, badge_rect, DetectionSystem.state_label(state),
+		8, state_color.lightened(0.20)
+	)
+
+
+func _contact_state_color(state: String) -> Color:
+	match state:
+		"unknown":
+			return Color("#B7B2A4")
+		"suspected":
+			return Color("#D9A64B")
+		"detected":
+			return Color("#DE8440")
+		"identified":
+			return Color("#A7C16F")
+		"located":
+			return Color("#76BD78")
+		_:
+			return Color("#B7B2A4")
 
 
 ## APP-6 友军框内的基本兵种符号：装甲 = 椭圆，步兵 = 交叉线。
@@ -1658,8 +1798,9 @@ func _tooltip_rows(unit: UnitState) -> Array:
 		else:
 			parent_text = unit.command_parent_id
 
-	return [
+	var rows: Array = [
 		["兵种类别", _category_label(unit.category)],
+		["阵营", "敌军" if unit.side == "enemy" else "友军"],
 		["编制规模（可用兵力）", "%d 人" % unit.personnel],
 		["隶属", unit.affiliation if not unit.affiliation.is_empty() else "未指定"],
 		["指挥关系", parent_text],
@@ -1667,6 +1808,13 @@ func _tooltip_rows(unit: UnitState) -> Array:
 		["战场识别特征值", "%.1f" % unit.battlefield_signature],
 		["位于载具内部", "是" if unit.in_vehicle else "否"],
 	]
+	if unit.side == "enemy" and _turn != null and _turn.detection != null:
+		var contact := _turn.detection.best_contact_for_target(unit.id, "friendly")
+		if not contact.is_empty():
+			rows.append(["接触状态", DetectionSystem.state_label(str(contact.get("state", "unknown")))])
+			rows.append(["位置置信度", "%.2f" % float(contact.get("position_confidence", 0.0))])
+			rows.append(["不确定半径", str(contact.get("uncertainty_label", "—"))])
+	return rows
 
 
 func _tooltip_rect(marker: Rect2, row_count: int) -> Rect2:
@@ -1696,8 +1844,11 @@ func _draw_panel(unit: UnitState) -> void:
 	var title := unit.name if not unit.name.is_empty() else "未命名单位"
 	var title_x := panel.position.x + PANEL_PADDING + 60.0
 	_draw_text(_font_bold, Vector2(title_x, panel.position.y + 32.0), title, 15, PANEL_TEXT)
-	var tag_color := APP6_BLUE if unit.category == "armor" else PANEL_GREEN
+	var is_enemy := unit.side == "enemy"
+	var tag_color := PANEL_RED if is_enemy else (APP6_BLUE if unit.category == "armor" else PANEL_GREEN)
 	var tag_text := "ARMOR" if unit.category == "armor" else ("INFANTRY" if unit.category == "infantry" else unit.category.to_upper())
+	if is_enemy:
+		tag_text = "ENEMY " + tag_text
 	_draw_text(_font_bold, Vector2(title_x + _text_width(title, _font_bold, 15) + 10.0, panel.position.y + 31.0), tag_text, 8, tag_color)
 	_draw_text(_font_ui, Vector2(title_x, panel.position.y + 47.0), unit.id, 8, PANEL_DIM)
 	draw_line(Vector2(panel.position.x + PANEL_PADDING, panel.position.y + 64.0), Vector2(panel.end.x - PANEL_PADDING, panel.position.y + 64.0), PANEL_DIVIDER, 1.0)
