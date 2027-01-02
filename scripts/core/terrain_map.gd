@@ -24,11 +24,11 @@ const DEFAULT_RULES := {
 	},
 	"forest": {
 		"name": "密林", "move_multiplier": 1.8, "vehicle_allowed": false,
-		"elevation": 0, "los_elevation": 1, "concealment": 0.30,
+		"elevation": 0, "los_elevation": 1, "concealment": 0.5,
 	},
 	"sparse_forest": {
 		"name": "疏林", "move_multiplier": 1.35, "vehicle_allowed": true,
-		"elevation": 0, "los_elevation": 0, "concealment": 0.20,
+		"elevation": 0, "los_elevation": 0, "concealment": 0.5,
 	},
 	"road": {
 		"name": "道路", "move_multiplier": 0.5, "vehicle_allowed": true,
@@ -36,8 +36,8 @@ const DEFAULT_RULES := {
 	},
 }
 const DEFAULT_FEATURE_RULES := {
-	"highland": {"name": "高地", "elevation": 2, "los_elevation": 2, "concealment": 0.05},
-	"buildings": {"name": "建筑群", "elevation": 1, "los_elevation": 1, "concealment": 0.25},
+	"highland": {"name": "高地", "elevation": 2, "los_elevation": 2, "concealment": 0.1},
+	"buildings": {"name": "建筑群", "elevation": 1, "los_elevation": 1, "concealment": 0.4},
 }
 ## 兼容旧接口：常用地物显示名；实际名称由 feature_rules 决定。
 const FEATURE_NAMES := {

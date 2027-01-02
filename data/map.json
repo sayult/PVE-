@@ -13,13 +13,13 @@
   },
   "terrain_rules": {
     "open": {"name": "开阔地面", "move_multiplier": 1.0, "vehicle_allowed": true, "elevation": 0, "los_elevation": 0, "concealment": 0.0},
-    "forest": {"name": "密林", "move_multiplier": 1.8, "vehicle_allowed": false, "elevation": 0, "los_elevation": 1, "concealment": 0.30},
-    "sparse_forest": {"name": "疏林", "move_multiplier": 1.35, "vehicle_allowed": true, "elevation": 0, "los_elevation": 0, "concealment": 0.20},
+    "forest": {"name": "密林", "move_multiplier": 1.8, "vehicle_allowed": false, "elevation": 0, "los_elevation": 1, "concealment": 0.5},
+    "sparse_forest": {"name": "疏林", "move_multiplier": 1.35, "vehicle_allowed": true, "elevation": 0, "los_elevation": 0, "concealment": 0.5},
     "road": {"name": "道路", "move_multiplier": 0.5, "vehicle_allowed": true, "elevation": 0, "los_elevation": 0, "concealment": 0.0}
   },
   "feature_rules": {
-    "highland": {"name": "高地", "elevation": 2, "los_elevation": 2, "concealment": 0.05},
-    "buildings": {"name": "建筑群", "elevation": 1, "los_elevation": 1, "concealment": 0.25}
+    "highland": {"name": "高地", "elevation": 2, "los_elevation": 2, "concealment": 0.1},
+    "buildings": {"name": "建筑群", "elevation": 1, "los_elevation": 1, "concealment": 0.4}
   },
   "building_footprints": {
     "H7": {"shape": "h_block", "size_m": [46.0, 27.0], "wing_m": 7.0},

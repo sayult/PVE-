@@ -414,14 +414,17 @@ func complete_execution() -> bool:
 	return true
 
 
-## 把执行时间推进到 seconds；每跨过 1 分钟时间步就做一次发现检定。
+## 把执行时间推进到 seconds；每跨过 120 秒时间步就做一次发现检定。
 func advance_execution(seconds: float) -> void:
 	if phase != Phase.EXECUTE or detection == null or _detection_grid == null:
 		return
-	var step_limit := clampi(int(floor((seconds + TIME_EPSILON) / 60.0)), 0, 10)
+	var step_limit := clampi(
+		int(floor((seconds + TIME_EPSILON) / DetectionSystem.TIME_STEP_SECONDS)),
+		0, DetectionSystem.TURN_STEPS
+	)
 	while _detection_steps_processed < step_limit:
 		_detection_steps_processed += 1
-		var step_seconds := float(_detection_steps_processed) * 60.0
+		var step_seconds := float(_detection_steps_processed) * DetectionSystem.TIME_STEP_SECONDS
 		var snapshots := execution_snapshots_at(step_seconds)
 		for unit_id in snapshots:
 			var unit := unit_states.get(str(unit_id), null) as UnitState
@@ -439,7 +442,7 @@ func detection_steps_processed() -> int:
 
 
 func detection_remaining_steps() -> int:
-	return maxi(10 - _detection_steps_processed, 0)
+	return maxi(DetectionSystem.TURN_STEPS - _detection_steps_processed, 0)
 
 
 ## 通用 Fire 门控：使用攻击方所属阵营的 contact，而不是任何 true_hex。
@@ -508,8 +511,11 @@ func detection_preview_for(observer_id: String, target_id: String, seconds: floa
 func next_detection_preview(observer_id: String, target_id: String) -> Dictionary:
 	if phase != Phase.EXECUTE:
 		return {}
-	var next_step := mini(_detection_steps_processed + 1, 10)
-	return detection_preview_for(observer_id, target_id, float(next_step) * 60.0)
+	var next_step := mini(_detection_steps_processed + 1, DetectionSystem.TURN_STEPS)
+	return detection_preview_for(
+		observer_id, target_id,
+		float(next_step) * DetectionSystem.TIME_STEP_SECONDS
+	)
 
 
 ## 执行时间 seconds 时所有单位的位置/移动/姿态/开火快照。

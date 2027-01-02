@@ -1220,7 +1220,7 @@ func _detection_card_entries() -> Array:
 		if _turn.is_executing() and remaining > 0:
 			preview = _turn.detection_preview_for(
 				selected.id, target.id,
-				float(_turn.detection_steps_processed() + 1) * 60.0
+				float(_turn.detection_steps_processed() + 1) * DetectionSystem.TIME_STEP_SECONDS
 			)
 		var p_single := float(check.get("p_single", 0.0))
 		if not preview.is_empty():
@@ -1303,12 +1303,15 @@ func _draw_detection_card() -> void:
 		var position_text := "疑似区域"
 		if state != "suspected" and _grid != null and _grid.in_bounds(estimated_cell):
 			position_text = ("标定格 %s" if state == "located" else "估计格 %s") % HexGrid.format_key(estimated_cell)
+		var failure_text := ""
+		if int(contact.get("consecutive_failures", 0)) > 0:
+			failure_text = " · 连败 %d 步" % int(contact.get("consecutive_failures", 0))
 		_draw_text(
 			_font_ui, Vector2(left, entry_top + 29.0),
-			"观察者 %s · %s · 置信 %.2f · 不确定 %s" % [
+			"观察 %s · %s · 置信 %.2f · %s%s" % [
 				observer_name, position_text,
 				float(contact.get("position_confidence", 0.0)),
-				str(contact.get("uncertainty_label", "—")),
+				str(contact.get("uncertainty_label", "—")), failure_text,
 			], 9, PANEL_MUTED
 		)
 
@@ -1317,12 +1320,12 @@ func _draw_detection_card() -> void:
 			continue
 		_draw_text(
 			_font_ui, Vector2(left, entry_top + 45.0),
-			"C_raw %.2f = 目标基础隐蔽 %.2f + 地形 %.2f + 姿态 %.2f + 状态 %.2f → C_clamped %.2f" % [
+			"C_raw %.2f = 目标基础隐蔽 %.2f + 地形 %.2f + 姿态 %.2f + 状态隐蔽 %.2f → C_clamped %.2f" % [
 				float(check.get("c_raw", 0.0)),
 				float(check.get("base_concealment", 0.0)),
 				float(check.get("terrain_mod", 0.0)),
 				float(check.get("posture_mod", 0.0)),
-				float(check.get("state_mod", 0.0)),
+				float(check.get("state_concealment_mod", 0.0)),
 				float(check.get("c_clamped", 0.0)),
 			], 8, PANEL_MUTED
 		)
@@ -1394,7 +1397,9 @@ func _detection_skip_label(reason: String) -> String:
 		"los_dense_forest":
 			return "密林遮挡"
 		"los_elevation":
-			return "高地/建筑遮挡"
+			return "高地/山脊遮挡"
+		"los_building":
+			return "建筑遮挡"
 		"invalid_cell", "invalid_map", "invalid_unit":
 			return "坐标/地图无效"
 		_:

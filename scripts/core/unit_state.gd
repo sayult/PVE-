@@ -14,13 +14,17 @@ var side: String = "friendly"
 ## 引擎权威位置。敌方单位此值属于真值，不得直接用于玩家侧渲染、选择或面板文案；
 ## 玩家/AI 显示与火控应使用各自阵营 contact 的 estimated_hex / state。
 var true_hex: Vector2i = HexGrid.INVALID_CELL
-## 观察者类型，例如 infantry_squad / recon_vehicle / mbt / towed_artillery。
+## 观察者类型，例如 infantry_squad / recon_vehicle / mbt / ifv / towed_artillery。
 ## 留空时由 category 推导，决定基础发现率与默认观察距离。
 var unit_type: String = ""
 ## 疲劳状态：normal / tired / spent。
 var fatigue: String = "normal"
 ## 本时间步是否开火；当前没有战斗系统，字段先供发现概率使用。
 var fired_this_step: bool = false
+## 本时间步是否刚被击中；工作簿 target_state_mod 中为 1.3。
+var just_hit_this_step: bool = false
+## 撤销/撤离状态；观察者撤离时工作簿降级规则会触发。当前没有撤离 UI。
+var withdrawn: bool = false
 ## 目标基础隐蔽（小于 0 时使用类型默认值）。
 var base_concealment: float = -1.0
 ## 基础发现率覆盖值（小于等于 0 时使用类型默认值）。
@@ -55,6 +59,8 @@ static func _default_unit_type(p_category: String) -> String:
 			return "infantry_squad"
 		"artillery":
 			return "towed_artillery"
+		"ifv":
+			return "ifv"
 		_:
 			return p_category
 
@@ -84,6 +90,8 @@ static func from_dict(data: Dictionary) -> UnitState:
 	else:
 		unit.fatigue = "normal"
 	unit.fired_this_step = bool(data.get("fired_this_step", false))
+	unit.just_hit_this_step = bool(data.get("just_hit_this_step", false))
+	unit.withdrawn = bool(data.get("withdrawn", false))
 	unit.base_concealment = float(data.get("base_concealment", -1.0))
 	unit.base_detect = float(data.get("base_detect", -1.0))
 	unit.observe_personnel_range = float(data.get("observe_personnel_range", 0.0))
@@ -115,6 +123,8 @@ func to_dict() -> Dictionary:
 		"unit_type": unit_type,
 		"fatigue": fatigue,
 		"fired_this_step": fired_this_step,
+		"just_hit_this_step": just_hit_this_step,
+		"withdrawn": withdrawn,
 		"base_concealment": base_concealment,
 		"base_detect": base_detect,
 		"observe_personnel_range": observe_personnel_range,

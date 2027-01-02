@@ -7,7 +7,7 @@
 - 主路：A8–R8，贯穿地图东西
 - 次级道路：K8–M1，从主路岔出通往地图北缘
 - 密林：8 格
-- 疏林：3 格（B6/C6/D6，用于发现概率的 0.75 衰减；普通通行地形为 ×1.35，载具可进入）
+- 疏林：3 格（B6/C6/D6；普通通行地形为 ×1.35，载具可进入；发现概率中与密林同按树林 terrain_mod 0.50 处理，并参与降级条件）
 - 高地：5 格
 - 建筑街区：26 格，集中在主路北侧的 F4–J4、F5–J5、F6–J6/L6–M6、F7–J7/L7–M7，以及主路南侧 I9/M9；其中 H7、J7、L7、I9、M9 是 5 个大型地标，其余为程序化生成的小型建筑群（建筑格提供 1 级物理高程与 1 级视线等效高程）
 - 视觉底图：按俯视航拍风格重构，整体为低饱和度的灰绿/灰褐配色，使用连续的农田、树篱、田间耕作线、城镇地块、内部街道、树木与密集的小屋顶剪影，不再使用鲜艳的卡通田块和巨大的独立建筑图标
@@ -22,11 +22,11 @@
 | 地形 | 规则 id / 来源 | 基础耗时倍率 | 载具 | 物理高程 | 视线等效高程 | 隐蔽加值 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 开阔地面 | `open`（默认，也包含高地/建筑所在格） | ×1.0 | 可进入 | 0 | 0 | 0.00 |
-| 密林 | `forest`（`terrain.forest` 中的格） | ×1.8 | 禁止进入 | 0 | 1（特殊等效） | +0.30 |
-| 疏林 | `sparse_forest`（`terrain.sparse_forest` 中的格） | ×1.35 | 可进入 | 0 | 0 | +0.20 |
+| 密林 | `forest`（`terrain.forest` 中的格） | ×1.8 | 禁止进入 | 0 | 1（特殊等效） | +0.50 |
+| 疏林 | `sparse_forest`（`terrain.sparse_forest` 中的格） | ×1.35 | 可进入 | 0 | 0 | +0.50 |
 | 道路 | `road`（`roads` 数组中的格，优先级最高） | ×0.5 | 可进入 | 继承底层 | 继承底层 | 继承底层 |
-| 高地 | `highland`（`terrain` 中作为地物叠加） | 底层开阔地面 ×1.0 | 可进入 | 2 | 2 | +0.05 |
-| 建筑群 | `buildings`（`terrain` 中作为地物叠加） | 底层开阔地面 ×1.0 | 可进入 | 1 | 1 | +0.25 |
+| 高地 | `highland`（`terrain` 中作为地物叠加） | 底层开阔地面 ×1.0 | 可进入 | 2 | 2 | +0.10 |
+| 建筑群 | `buildings`（`terrain` 中作为地物叠加） | 底层开阔地面 ×1.0 | 可进入 | 1 | 1 | +0.40 |
 
 - 每个在 18×14 地图范围内的六角格都有且只有一种移动地形。默认是开阔地面；`terrain` 中键名与 `terrain_rules` 匹配的数组会成为对应地形。
 - `highland`、`buildings` 通过 `feature_rules` 叠加为“地物”和物理/视线高程；它们仍沿用底层开阔地面的基础地形倍率，但物理高差会进入移动代价。
@@ -67,43 +67,54 @@
 - 每份 contact 只保存 `estimated_hex`（玩家/AI 侧认知使用的估计格）与状态、置信度等，不保存 true_hex。`located` 时 `estimated_hex == true_hex`，由引擎在每次检定后同步。
 - 每个执行时间步，每名观察者仍按“观察者 → 目标”pair 检定一次；但结果合并到观察者阵营对该目标的 side-level contact。多名观察者、多次成功可以提升同一份接触。
 
+### 参数来源
+
+数值参数全部取自 `发现概率参数整定表.xlsx` 的 Sheet1 各表（全局参数、base_detect、distance_mod、最大观察距离、los_mod、基础/地形/姿态/状态隐蔽、observer_state_mod、target_state_mod、五档表）；检定/升级/降级流程取自规则图 10、11。代码中集中定义在 `DetectionSystem` 顶部，修改参数时需同步更新 README。
+
 ### 时间步与公式
 
-- **时间步**：10 分钟回合拆成 10 个 1 分钟时间步。只有执行阶段每跨过 60 秒才对每个跨阵营 pair 检定一次。`WegoTurn.advance_execution()` 会逐步触发；即使 UI 一次快进到回合末尾，`complete_execution()` 也会补完剩余时间步。
+- **全局**：`time_step_sec=120`、`turn_duration_min=10`、`concealment_cap=0.95`、`p_min=0.01`、`p_max=0.95`、`detect_share_delay_steps=0`、`contact_downgrade_grace_steps=3`、`fire_react_delay_steps=1`。
+- **时间步**：10 分钟回合拆成 5 个 120 秒时间步。只有执行阶段每跨过 120 秒才对每个跨阵营 pair 检定一次。`WegoTurn.advance_execution()` 会逐步触发；即使 UI 一次快进到回合末尾，`complete_execution()` 也会补完剩余时间步。
 - **单次公式**：
 
 ```text
-C = clamp(base_concealment + terrain_mod + posture_mod + state_mod, 0.0, 0.95)
-p_single = base_detect
-         × distance_mod
-         × los_mod
-         × (1 − C)
-         × sensor_mod
-         × observer_state_mod
-         × target_state_mod
-p_single = clamp(p_single, 0.01, 1.0)
+C_raw = base_concealment + terrain_mod + posture_mod + state_concealment_mod
+C     = clamp(C_raw, 0.0, 0.95)
+
+p_raw = base_detect
+      × distance_mod
+      × los_mod
+      × (1 − C)
+      × sensor_mod
+      × observer_state_mod
+      × target_state_mod
+
+p_single = clamp(p_raw, 0.01, 0.95)
 ```
 
-  C 先钳到 0.95，再计算 `1 − C`；p_single 再钳到 `[0.01, 1.0]`。超出观察距离或被 LOS 阻挡时不检定（不掷骰、不改变接触状态），p 记为 0。
+  C 先钳到 0.95，再计算 `1 − C`；p_single 再钳到 `[0.01, 0.95]`。超出观察距离或被 LOS 阻挡时不检定（不掷骰、不改变接触状态），p 记为 0；日志仍记录 `C_raw` 与 `C_clamped`。
 
-### 默认值
+### 参数表
 
 | 观察者类型 / unit_type | base_detect | 对人员观察距离 | 对车辆观察距离 |
 | --- | --- | --- | --- |
-| 步兵班 `infantry_squad`（infantry 默认） | 0.60 | 3 格 | 4 格 |
-| 侦察车 `recon_vehicle` | 0.80 | 5 格 | 7 格 |
-| 主战坦克 `mbt`（armor 默认） | 0.75 | 4 格 | 5 格 |
-| 牵引火炮/重武器 `towed_artillery` | 0.50 | 3 格 | 4 格 |
+| 步兵班 `infantry_squad`（infantry 默认） | 0.60 | 3 格 | 6 格 |
+| 侦察车 `recon_vehicle` | 0.80 | 5 格 | 10 格 |
+| 主战坦克 `mbt`（armor 默认） | 0.75 | 4 格 | 8 格 |
+| 步兵战车 `ifv` | 0.75 | 4 格 | 8 格 |
+| 牵引火炮/重火力 `towed_artillery` | 0.50 | 3 格 | 4 格 |
 
-- `distance_mod`：目标距离 ≤ 50% 观察距离为 1.00；50%–100% 为 0.50；>100% 为 0，直接不检定。目标按 `category == "armor"` 或 unit_type `mbt` / `recon_vehicle` 视为车辆。
-- `los_mod`：取观察者格与目标格中心连线，只查中间格：通视 1.00；每经过 1 个疏林中间格 ×0.75；经过密林中间格 0；经过高于观察者的高地/山脊/建筑中间格 0。目标格与观察者格是端点，不参与中间格检查；目标所在格地形只进入 C 的 terrain_mod。
-- 发现概率使用上表的“观察距离”，不受普通 LOS 卡片基础 3 格显示上限的截断；普通 LOS 卡片仍保持 3 格基础距离。
-- 目标隐蔽值 C 的分项（当前默认值；可在 `DetectionSystem` 中调整）：
-  - `base_concealment`：**按被观察（目标）单位类型**取值：步兵班 0.60、侦察车 0.80、主战坦克 0.75、牵引火炮 0.50；单位仍可用 `base_concealment` 显式覆盖。`base_detect` 则按**观察者**类型取值。
-  - `terrain_mod`：开阔地面/道路 0.00、疏林 +0.20、密林 +0.30、高地 +0.05、建筑格 +0.25。
-  - `posture_mod`：目标当前步兵姿态；隐蔽搜索/固守警戒 +0.10、战术移动 0.00、推进 −0.05、急行军/突击 −0.10。
-  - `state_mod`：目标本时间步开火 −0.10，否则移动中 −0.05；被压制（suppression ≥ 25）额外 −0.05；位于载具内 +0.05。
-- `sensor_mod` 首版 1.00；`observer_state_mod`：正常 1.00、压制 0.50、fatigue spent 0.50 / tired 0.75、移动观察 0.75、静止 1.00；`target_state_mod`：开火 1.50、移动 1.20、被压制 1.10、静止未开火 0.80。多条件时按上述优先级取一项。
+- `distance_mod`：`3*d <= R` → 1.0；`3*d <= 2R` → 0.6；`d <= R` → 0.3；`d > R` → 0（不检定）。目标按 `category == "armor"` 或 unit_type `mbt` / `recon_vehicle` / `ifv` 视为车辆。
+- `los_mod`：通视无遮挡 1.0；中间格被高地/山脊阻挡 0；中间格被建筑格阻挡 0。只检查观察者-目标中心连线的中间格，端点不参与；密林/疏林不再直接改变 los_mod，只进入 C 的 `terrain_mod` 与降级条件。
+- `terrain_mod`：开阔地面/道路 0.00、树林（密林/疏林）0.50、建筑格 0.40、高地 0.10。地物加值叠加后仍受 C 上限约束。
+- `base_concealment`：**按被观察（目标）单位类型**：步兵班 0.60、轮式/履带侦察车 0.30、主战坦克 0.20、步兵战车 0.30、牵引火炮/重火力 0.50；单位仍可用 `base_concealment` 显式覆盖。`base_detect` 则按**观察者**类型取值。
+- `posture_mod`：`Screen`/`Hold`（静止未开火）+0.20；`Fire`（射击中）0；`Move`/`Advance`（移动中）−0.20；`Assault`/`急行军` −0.30。代码中对应当前姿态：`stealth_search`/`hold_guard` 静止 +0.20，`tactical_move`/`advance` 移动中 −0.20，`forced_march`/`assault` −0.30，目标射击时覆盖为 0。
+- `state_concealment_mod`：被压制 −0.10、疲劳 −0.05、本时间步开火 −0.15、移动中 −0.05；按项累加后钳到 `±0.20`。
+- `sensor_mod`：本版固定 1.00，不使用单位的 `sensor_mod` 字段。
+- 工作簿没有给出“被压制”的 suppression 数值门槛；本版沿用 `suppression >= 25` 作为被压制判定。
+- `observer_state_mod`：正常 1.00；被压制 0.50；疲劳 0.75；移动中观察 0.75；射击中观察 0.50；静止观察 1.00。**取最坏情况，不叠乘**（同时被压制/射击为 0.50，疲劳/移动为 0.75）。
+- `target_state_mod`：静止且未开火 0.80；移动中 1.20；急行军/冲击 1.35；被压制 1.10；本时间步开火/正在射击 1.50；刚被击中 1.30。多条件时取最高可探测值。
+- **共享与随机**：阵营即时共享（delay 0）；检定和估计位置使用固定种子 `DEFAULT_ROLL_SEED` / `DEFAULT_ESTIMATE_SEED`，同一初始状态+命令+种子可复现。
 
 ### 接触状态与估计位置
 
@@ -123,7 +134,13 @@ if roll <= p_single:
 | 0.60–0.80 | identified | ±0–1 格 | 0.75 |
 | 0.80–1.00 | located | 0 格 | 1.00 |
 
-- 检定成功只提升到本次可达状态；失败或低档位成功不降级；接触状态跨回合保留。目标移动/开火/被压制会提高下一时间步的 p_single。
+- **成功升级**：`roll <= p_single` 即成功；本次可达状态=查表(p_single)，`contact.state = max(contact.state, 本次可达状态)`；低档成功不降级；接触状态跨回合保留。目标移动/开火/被压制会提高下一时间步的 p_single。
+- **连续失败与降级（规则图 10/11）**：
+  - 连续失败按 side-level contact 的“时间步”计：该时间步内只要至少有一个本方观察者对目标检定成功就清零，否则 +1（超距/无 LOS/未检定也计入失败步）。
+  - `located`、`identified`、`detected` 连续失败达到 `contact_downgrade_grace_steps=3` 时降一档；`suspected` 连续失败超过 1 个完整回合（>5 步，即第 6 步）降为 `unknown`。
+  - 额外条件：`identified` 且目标进入密林边缘 → `detected`；`detected` 且目标脱离所有本方观察者观察距离 → `suspected`；任意状态目标在密林且本方无 LOS → 直接 `unknown`；任意状态所有本方观察者都被压制/撤离（共享 contact 按所有观察者均失效判定）→ 降一档。
+  - 每次降级只降一档（密林无 LOS 的“直接 unknown”除外）；降级后 `estimated_hex` 保持不变、不重新随机；位置置信度和不确定半径按新档位更新；每次降级后连续失败清零。日志额外输出 `[CONTACT] downgrade ...`，`contact.last_downgrade_reason/from/to/step` 可查。
+  - **直射反应延迟**：接触升到 detected+ 的当步 `fire_ready=false`，不能直射；下一步才可直射；区域压制可同一时间步执行。该状态由 `contact.detected_at_abs_step` / `fire_ready_abs_step` 与 `fire_react_delay_steps=1` 计算。
 - **估计位置生成**：状态升级时，以 `true_hex` 为起点做随机游走，误差半径暂定 suspected 3、detected 2、identified 1、located 0 格。因此 detected 时 true_hex 可能位于估计格附近任意格，也可能落在 ±1 虚线框之外；located 时才强制 `estimated_hex == true_hex`，并且每个时间步同步。
 - **位置置信度说明**：`position_confidence` 仍是表中按接触状态固定的值（detected 即 0.50），并不是“距离越近就连续越高”的测量置信度。附近目标只改善 `distance_mod`；按当前目标基础隐蔽表，装甲观察者观察相邻开阔地、静止未开火的敌方步兵时 `p_single = 0.75 × 1 × 1 × (1−0.60) × 1 × 1 × 0.80 = 0.24`，即使成功也只能到 suspected（置信 0.25）。目标移动（1.20）、开火（1.50）或处于更暴露状态才会把 p_single 推过 detected 的 0.40 门槛。标定明细会直接展示 p_single 与可达档位。
 - **地图绘制规则（玩家侧）**：
@@ -136,15 +153,15 @@ if roll <= p_single:
 - **Fire 门控**（当前无实际战斗/Fire 执行器，门控 API 已就绪，未来 Fire 命令必须走它）：
   - unknown：不允许开火；
   - suspected：不能直射，只能压制；
-  - detected / identified：可以直射；
+  - detected / identified：允许直射，但必须在发现后的下一个时间步（`fire_react_delay_steps=1`，压制可当步）；
   - located：直射倍率才为 ×1.0；
-  - `DetectionSystem.fire_gate(side, target_id)` / `WegoTurn.fire_gate_for(attacker_id, target_id)` 支持两侧；AI 入口只读 `ai_contacts`。暂定直射倍率：detected 0.50、identified 0.75、located 1.00（前两档是占位值，等 Fire 规则确定后可调整）。
+  - `DetectionSystem.fire_gate(side, target_id)` / `WegoTurn.fire_gate_for(attacker_id, target_id)` 支持两侧；AI 入口只读 `ai_contacts`。未过直射反应延迟时 `mode=suppression`；暂定直射倍率：detected 0.50、identified 0.75、located 1.00（前两档是占位值，等 Fire 规则确定后可调整）。
 - **UI 标定明细**：执行阶段及执行结束后的左上角「接触 / 发现标定」卡片按**当前选中的友军单位**作为观察者；未选中友军单位时不显示标定卡。卡片只列出已知接触（suspected+），不泄露 unknown 目标。每条显示目标、阵营接触状态、该选中观察者的最近记录、该观察者的估计格/疑似区域、置信度、不确定半径，并展示该观察者的标定明细：
-  - `C_raw = 基础 + 地形 + 姿态 + 状态 → C_clamped`；
-  - `p = 基础发现 × 距离 × 视线 × (1−C) × 传感器 × 观察者 × 目标 → p_raw → p_single`；
+  - `C_raw = 目标基础隐蔽 + 地形 + 姿态 + 状态隐蔽 → C_clamped`；
+  - `p = 观察基础发现 × 距离 × 视线 × (1−C) × 传感器 × 观察者 × 目标 → p_raw → p_single`；
   - 本步 roll、成功/失败、可达档位与接触状态；
   - 卡片显示当前选中的友军观察者自己的“本回合累计发现概率约 X%（单次… · 剩余…步）”，`P_cum = 1 − (1 − p_single)^n`，只用于显示，不参与检定。
-- **日志**：每次 pair 检定输出 `[DETECT]`，包含 `C_raw`、`C_clamped`、C 各分项、`base_detect`、距离/视线/传感/观察者/目标修正、`p_raw`、`p_single`、roll、成功/失败、可达状态、接触状态；同时保存在 `DetectionSystem.logs`。
+- **日志**：每次 pair 检定输出 `[DETECT]`，包含 `C_raw`、`C_clamped`、C 各分项（含 `state_concealment_mod`）、`base_detect`、距离/视线/传感/观察者/目标修正、`p_raw`、`p_single`、roll、成功/失败、可达状态、接触状态；同时保存在 `DetectionSystem.logs`。降级另输出 `[CONTACT]`。
 - **验收敌方**：`enemy_infantry_01` 的 `true_hex` 初始为 `K10`，但在玩家尚未建立 contact 前地图上不出现；发现并升级后，算子出现在 `estimated_hex`，不是 K10 真值。suspected 时只出现“?”区域。
 
 ## 手动单位设置文件
@@ -152,7 +169,7 @@ if roll <= p_single:
 **唯一手动单位设置文件是 [data/units.json](data/units.json)**。游戏启动时由 `UnitRegistry` 读取，修改保存后重新启动游戏生效。文件里可以改：
 
 - `infantry_stances`：步兵姿态的默认值、名称、每格耗时、切换/整备耗时、是否允许移动。
-- `units`：单位名称、兵力、隶属、指挥关系、压制值、载具关联，以及发现概率使用的 `side`、`unit_type`、`fatigue`、`base_concealment`、`base_detect`、`observe_personnel_range`、`observe_vehicle_range`、`sensor_mod`、`fired_this_step`。
+- `units`：单位名称、兵力、隶属、指挥关系、压制值、载具关联，以及发现概率使用的 `side`、`unit_type`、`fatigue`、`base_concealment`、`base_detect`、`observe_personnel_range`、`observe_vehicle_range`、`sensor_mod`、`fired_this_step`、`just_hit_this_step`、`withdrawn`。
 - 每个单位的 `weapons`：伤害/压制档位、暴露倍率、开火特征、弹药、展开要求、最低操作人数、优先损毁模块。
 
 步兵姿态设置结构：
@@ -184,13 +201,15 @@ if roll <= p_single:
 | `category` | 兵种类别：`armor` 装甲、`infantry` 步兵 |
 | `side` | `friendly` 友军 / `enemy` 敌军；发现概率只在跨阵营 pair 之间检定 |
 | `true_hex` | 引擎权威位置；只用于裁决、移动和 AI 观察源，玩家侧渲染/选择/火控不得直接读取 |
-| `unit_type` | 观察者类型 `infantry_squad` / `recon_vehicle` / `mbt` / `towed_artillery`，决定基础发现率与默认观察距离 |
+| `unit_type` | 观察者类型 `infantry_squad` / `recon_vehicle` / `mbt` / `ifv` / `towed_artillery`，决定基础发现率与默认观察距离；被观察单位类型决定基础隐蔽值 |
 | `fatigue` | `normal` / `tired` / `spent`，用于观察者状态修正 |
 | `base_concealment` | 目标基础隐蔽值；小于 0 时按 unit_type 使用默认值 |
 | `base_detect` | 基础发现率覆盖值；≤0 时按 unit_type 使用默认值 |
 | `observe_personnel_range` / `observe_vehicle_range` | 对人员/车辆观察距离覆盖值；≤0 时使用类型默认值 |
-| `sensor_mod` | 传感器修正，首版为 1.0 |
+| `sensor_mod` | 传感器修正字段；本版检测中固定按 1.0 处理 |
 | `fired_this_step` | 当前时间步是否开火；当前无战斗系统，先供发现概率读取 |
+| `just_hit_this_step` | 当前时间步是否刚被击中；target_state_mod 1.30 的依据 |
+| `withdrawn` | 是否撤离；所有本方观察者被压制/撤离时会触发降级 |
 | `personnel` | 编制规模（当前可用兵力人数） |
 | `affiliation` | 建制隶属 |
 | `command_parent_id` | 直接上级单位 ID；空字符串表示无上级 |
